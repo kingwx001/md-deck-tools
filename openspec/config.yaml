@@ -1,0 +1,54 @@
+schema: spec-driven
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+context: |
+  项目：md-deck-tools —— 《游戏王 Master Duel（大师决斗）》卡组工具站：卡组截图识别、官方卡组码查询、
+  卡组导入导出与分享。定位是 GetDeck（https://github.com/Souls-R/GetDeck）的自建替代品。
+  GetDeck 仓库没有许可证：只借鉴思路与交互，不复制它的代码、模型、哈希库，也不调用它的闭源后端（api.get-deck.com）。
+
+  技术栈（2026-12-21 用户确认：只用 Next.js，不加测试框架）：
+  - Next.js 16（App Router）+ React 19 + TypeScript + Tailwind CSS 4，包管理 pnpm。
+  - 前后端在同一个 Next.js 工程里：页面是前端，Route Handler 是后端，同一进程部署。
+  - 后端数据库用 PostgreSQL 16（docker-compose 起本地库），驱动用 pg，SQL 迁移按序号在启动时执行。
+  - 不用 Vitest / Playwright：纯逻辑测试用 Node 内置的 node --test（不加依赖），页面行为在浏览器里手动验收。
+  - 截图识别与编解码在浏览器端完成，截图不上传。
+
+  当前决策（2026-12-21 探索得出，可在变更提案中调整）：
+  - 卡组的内部表示用卡号（password / passcode），同时保留 Konami ID（cid）供官方库查询使用；支持导出 YDK 与 YDKE。
+  - 截图识别一期用「规则网格检测 + pHash」的纯 TypeScript 实现，暂不引入 YOLO / ONNX / WASM；检测器留可替换接口，
+    以后遇到不规则截图再考虑 YOLO（GetDeck 的模型无许可证，要用得自己训练）。
+  - 官方卡组码为 7 位字母数字。查询走 Konami 官方库的公开搜索（db.yugioh-card.com 的 deck_search.action，
+    表单字段 deck_code，无需登录），由 Next.js Route Handler 代理。
+  - 「生成官方卡组码」不在一期范围：需要向 Konami 登记，依赖账号与未公开接口。
+  - 分享有两种载体：保存到服务端得到短链 /deck?s=<标识>（主方式）；把卡组编码进 URL 的内嵌链接 /deck?d=...（备选）。
+    官方码链接形如 /deck?code=xxxxxxx，预留给后续变更。
+  - 界面简体中文优先，文案集中管理，便于后续做 i18n。
+
+  数据来源：
+  - 卡片基础数据与卡图：YGOPRODeck API（db.ygoprodeck.com/api/v7/cardinfo.php）。API 允许跨域；卡图 CDN 只对 ygoprodeck.com 放行跨域。
+  - 中 / 日 / 英文名与 Master Duel 稀有度：DawnbrandBots/yaml-yugi（含 password、konami_id、name 的 zh-CN / ja / en、master_duel_rarity）。
+  - 展示用卡图 CDN（不能用于 Canvas 导出）：https://cdn.233.momobako.com/ygoimg/{sc|jp|en}/{卡号}.webp，可加 !half 或 !thumb2 取缩略图。
+  - 参考哈希库在构建期生成，带版本号；新卡随游戏更新追加。
+
+  领域事实（已验证）：
+  - MD 截图有两种布局：「查看卡组」10 列，右下角角标是持有数；「卡组编辑」10–12 列，左上角持有数 + 右上角稀有度缎带。
+    两种都是一张复制体占一格，张数 = 格数。手机竖屏布局尚未验证。
+  - 卡面插图区约占卡宽的 6%–94%、卡高的 18%–61%；灵摆卡的插图框更宽。
+  - pHash 实测：真匹配的汉明距离 ≤ 10（64-bit），干扰项 ≥ 14；未持有的卡会变暗并叠加图标，需按低置信度处理。
+  - MD 卡组在游戏内按固定规则排序，可用排序约束辅助纠错。
+  - 合法卡组：主卡组 40–45 张，额外卡组 ≤ 15 张，同名 ≤ 3 张且不超过禁限卡表。
+  - YGOPRODeck 的 formats 字段几乎给所有卡都标了 Master Duel，不能用它筛选 MD 卡池。
+  - 本机环境：Node 24.14.0、pnpm 10.33.0、Docker 29.7 + Compose v5.5 可用；npm 源为官方源。
+
+  约定：
+  - OpenSpec 产物与代码注释用简体中文，标识符用英文。
+
+# Per-artifact rules (optional)
+rules:
+  proposal:
+    - 用简体中文撰写，必须包含「不在范围内」小节
+  specs:
+    - "Requirement 使用「系统应当（SHALL）……」的句式（校验器要求出现英文关键字 SHALL 或 MUST）；每个 Requirement 至少有一个 Scenario，格式为「#### Scenario: 名称」加 WHEN / THEN 步骤"
+  tasks:
+    - 每个任务必须可验证，写明验证方式（测试命令或验收标准）；验证不使用 Vitest / Playwright
