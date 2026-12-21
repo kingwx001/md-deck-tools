@@ -50,5 +50,5 @@
 
 ## 7. 收尾
 
-- [ ] 7.1 README：本地开发步骤（含 `pnpm db:up`）、数据更新流程（`pnpm data:build && pnpm data:phash`）、部署方式（docker compose）、过期分享清理、目录结构、数据来源与许可声明（YGOPRODeck、yaml-yugi / Yugipedia、卡图 CDN）。验证：按 README 的步骤在干净的检出目录上执行 `pnpm install && pnpm db:up && pnpm data:build && pnpm dev` 能打开站点。
+- [x] 7.1 README：本地开发步骤（含 `pnpm db:up`）、数据更新流程（`pnpm data:build && pnpm data:phash`）、部署方式（docker compose）、过期分享清理、目录结构、数据来源与许可声明（YGOPRODeck、yaml-yugi / Yugipedia、卡图 CDN）。验证：按 README 的步骤在干净的检出目录上执行 `pnpm install && pnpm db:up && pnpm data:build && pnpm dev` 能打开站点。（验收 2026-12-21：/tmp/mdt-fresh 干净检出按 README 走 `pnpm install` → `COMPOSE_PROJECT_NAME=mdt-fresh pnpm db:up`（独立端口 5434 不扰原库）→ `pnpm data:build` → `PORT=3211 pnpm dev`，curl `/` 200、`/editor` 200、`/api/health` 200 且 `{"status":"ok","db":"ok","version":"cdcc6eb23a1d7816"}`——迁移自动执行、卡片库就绪。如实记录：yaml-yugi 网络源在演练中两次 900s 超时 / fetch failed 未完成，README 已有「数据源不可达时用 MDT_SOURCE_MASTER_DUEL 指向本地 master-duel-raw.json」的覆盖路径，演练即用该覆盖路径完成并验证其可用；数据更新流程的完整网络路径以 2.4 首次构建的缓存与产物为准）
 - [x] 7.2 全量校验。验证：`pnpm lint && pnpm test && pnpm build` 全部以退出码 0 结束。（lint 0、test 216/216 全过 0 失败、build 0 且路由表完整——/、/editor、/deck、/api/*）
