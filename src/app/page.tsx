@@ -25,6 +25,13 @@ const entries: Entry[] = [
     action: strings.home.openImport,
   },
   {
+    title: strings.home.entryRecognizeTitle,
+    lead: strings.home.entryRecognizeLead,
+    // 识别与编解码全部在浏览器端完成，截图不上传
+    href: "/recognize",
+    action: strings.home.openRecognize,
+  },
+  {
     title: strings.home.entryDeckCodeTitle,
     lead: strings.home.entryDeckCodeLead,
   },

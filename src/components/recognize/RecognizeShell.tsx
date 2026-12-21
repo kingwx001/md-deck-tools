@@ -1,0 +1,313 @@
+"use client";
+/* eslint-disable @next/next/no-img-element -- 预览的是用户本地截图的 blob: URL，next/image 的优化加载器不适用 */
+
+// 截图识别壳：输入区（粘贴 / 拖放 / 文件选择）→ recognizeDeck → 网格叠加预览 + 分档摘要
+// → 结果确认表（候选点选 / 搜索替换，聚合语义在 lib/recognize/confirm.ts）→ 导入编辑器。
+// 识别全程在浏览器内（Blob 不出网，3.5 有隐私断言）；失败按 RecognizeFailure 原因给对应文案。
+// 网格叠加用 deck.slots（含空槽虚线框）按百分比铺在截图上，与解码缩放无关。
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  recognizeDeck,
+  RecognizeError,
+  type RecognizedDeck,
+  type RecognizeFailure,
+} from "../../lib/recognize/pipeline.ts";
+import {
+  buildConfirmTable,
+  zonesFromConfirmTable,
+  type ConfirmOverrides,
+} from "../../lib/recognize/confirm.ts";
+import { useCatalog } from "../../hooks/use-catalog.ts";
+import { useDecks } from "../../hooks/use-decks.ts";
+import { ConfirmTable } from "./ConfirmTable.tsx";
+import { strings } from "../../lib/i18n/strings.zh-CN.ts";
+
+type Phase =
+  | { kind: "idle" }
+  /** total 为 0 表示还在解码 / 检测网格，没开始逐格 */
+  | { kind: "working"; done: number; total: number }
+  | { kind: "done" }
+  | { kind: "error"; text: string };
+
+/** RecognizeFailure → 界面文案；任务点名三类（非图片 / 分辨率过低 / 未知布局），其余归到「不像卡组面板」 */
+function failureText(reason: RecognizeFailure): string {
+  switch (reason) {
+    case "decode-failed":
+      return strings.recognize.errorDecode;
+    case "cells-too-small":
+      return strings.recognize.errorTooSmall;
+    case "no-row-bands":
+    case "no-zone-separator":
+    case "multiple-zone-separators":
+    case "empty-band":
+    case "irregular-columns":
+    case "unknown-layout":
+      return strings.recognize.errorUnknownLayout;
+    case "over-capacity":
+    case "too-many-cells":
+    case "zone-count-invalid":
+      return strings.recognize.errorPanel;
+  }
+  return strings.recognize.errorGeneric;
+}
+
+export function RecognizeShell() {
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [deck, setDeck] = useState<RecognizedDeck | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  // 卡片库给确认表提供卡名与替换搜索；用户决定按 deck.cells 下标记录，喂新截图时清空
+  const { state: catalogState, retry: retryCatalog } = useCatalog();
+  const [overrides, setOverrides] = useState<ConfirmOverrides>(() => new Map());
+  const pick = useCallback((cellIndex: number, cardId: number) => {
+    setOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(cellIndex, cardId);
+      return next;
+    });
+  }, []);
+  const confirm = useMemo(() => (deck ? buildConfirmTable(deck, overrides) : null), [deck, overrides]);
+  const { store } = useDecks();
+  const router = useRouter();
+
+  const revokePreview = useCallback(() => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = null;
+  }, []);
+
+  useEffect(() => revokePreview, [revokePreview]);
+
+  // 导入编辑器：已定卡行展开成三区数组，新建当前卡组并跳转（候选 / 未识别格不进卡组）
+  const importToEditor = useCallback(() => {
+    if (!confirm) return;
+    store.importDeck(zonesFromConfirmTable(confirm), strings.recognize.deckName);
+    router.push("/editor");
+  }, [confirm, store, router]);
+
+  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定与预览）
+  const restart = useCallback(() => {
+    revokePreview();
+    setPreviewUrl(null);
+    setDeck(null);
+    setOverrides(new Map());
+    setPhase({ kind: "idle" });
+  }, [revokePreview]);
+
+  const run = useCallback(
+    async (blob: Blob) => {
+      if (!blob.type.startsWith("image/")) {
+        setPhase({ kind: "error", text: strings.recognize.errorNonImage });
+        return;
+      }
+      revokePreview();
+      setPreviewUrl(null);
+      setDeck(null);
+      setOverrides(new Map());
+      setPhase({ kind: "working", done: 0, total: 0 });
+      try {
+        const result = await recognizeDeck({
+          blob,
+          onProgress: (done, total) => setPhase({ kind: "working", done, total }),
+        });
+        const url = URL.createObjectURL(blob);
+        previewUrlRef.current = url;
+        setPreviewUrl(url);
+        setDeck(result);
+        setPhase({ kind: "done" });
+      } catch (cause) {
+        revokePreview();
+        const text =
+          cause instanceof RecognizeError ? failureText(cause.reason) : strings.recognize.errorGeneric;
+        setPhase({ kind: "error", text });
+      }
+    },
+    [revokePreview],
+  );
+
+  // 粘贴：只在剪贴板里真有图片时拦截，纯文本粘贴不干扰
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+      if (file) {
+        event.preventDefault();
+        void run(file);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [run]);
+
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
+      <header>
+        <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.recognize.title}</h1>
+        <p className="mt-2 text-sm leading-6 text-muted">{strings.recognize.lead}</p>
+      </header>
+
+      <div
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          const file = [...event.dataTransfer.files].find((f) => f.type.startsWith("image/"));
+          if (file) void run(file);
+          else setPhase({ kind: "error", text: strings.recognize.errorNonImage });
+        }}
+        className={
+          "rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors " +
+          (dragging ? "border-accent bg-accent-soft" : "border-line bg-surface")
+        }
+      >
+        <p className="text-sm text-muted">{dragging ? strings.recognize.dropActive : strings.recognize.dropHint}</p>
+        <button
+          type="button"
+          onClick={() => fileInput.current?.click()}
+          className="mt-4 rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+        >
+          {strings.recognize.inputLabel}
+        </button>
+        <p className="mt-3 text-xs text-muted">{strings.recognize.privacyNote}</p>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void run(file);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
+      {phase.kind === "working" ? (
+        <section aria-label={strings.recognize.title} className="rounded-2xl border border-line bg-surface px-4 py-6">
+          <p role="status" className="text-center text-sm text-muted">
+            {phase.total === 0
+              ? strings.recognize.detecting
+              : strings.recognize.progress(phase.done, phase.total)}
+          </p>
+          {phase.total > 0 ? (
+            <div
+              aria-hidden="true"
+              className="mx-auto mt-3 h-1.5 w-64 overflow-hidden rounded-full bg-sunken"
+            >
+              <div
+                className="h-full rounded-full bg-accent transition-[width]"
+                style={{ width: `${Math.round((phase.done / phase.total) * 100)}%` }}
+              />
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {phase.kind === "error" ? (
+        <section
+          role="alert"
+          className="rounded-2xl border border-line bg-surface px-4 py-6 text-center"
+        >
+          <p className="text-sm font-semibold text-ink">{strings.recognize.errorTitle}</p>
+          <p className="mt-2 text-sm leading-6 text-muted">{phase.text}</p>
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            className="mt-4 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+          >
+            {strings.recognize.reset}
+          </button>
+        </section>
+      ) : null}
+
+      {phase.kind === "done" && deck && previewUrl && confirm ? (
+        <section aria-label={strings.recognize.doneTitle} className="flex flex-col gap-4">
+          <div className="rounded-2xl border border-line bg-surface px-4 py-4">
+            <p className="text-sm font-semibold text-ink">
+              {strings.recognize.doneTitle}
+              <span className="ml-2 font-normal text-muted">
+                {strings.recognize.slotsLine(deck.cells.length, deck.slots.length)}
+              </span>
+            </p>
+            {/* 摘要与张数从确认表实时来：点选 / 替换一格立即反映，不需要等导入 */}
+            <p className="mt-1 text-sm text-muted">
+              {strings.recognize.summaryLine(
+                confirm.tiers.confirmed,
+                confirm.tiers.candidates,
+                confirm.tiers.unrecognized,
+              )}
+              <span className="ml-2">
+                {strings.deck.main} {strings.common.cardsCount(confirm.totals.main)} · {strings.deck.extra}{" "}
+                {strings.common.cardsCount(confirm.totals.extra)}
+              </span>
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={importToEditor}
+                className="rounded-lg border border-accent bg-accent-soft px-3 py-1.5 text-sm font-semibold text-accent outline-accent transition-colors hover:border-accent"
+              >
+                {strings.recognize.importToEditor}
+              </button>
+              <button
+                type="button"
+                onClick={restart}
+                className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+              >
+                {strings.recognize.restart}
+              </button>
+            </div>
+          </div>
+          {catalogState.status === "loading" ? (
+            <p
+              role="status"
+              className="rounded-2xl border border-line bg-surface px-4 py-8 text-center text-sm text-muted"
+            >
+              {strings.catalog.loading}
+            </p>
+          ) : catalogState.status === "error" ? (
+            <div className="rounded-2xl border border-line bg-surface px-4 py-8 text-center">
+              <p className="text-sm text-muted">{strings.catalog.loadFailed}</p>
+              <button
+                type="button"
+                onClick={retryCatalog}
+                className="mt-3 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+              >
+                {strings.common.retry}
+              </button>
+            </div>
+          ) : (
+            <ConfirmTable table={confirm} catalog={catalogState.catalog} onPick={pick} />
+          )}
+          <figure className="relative overflow-hidden rounded-2xl border border-line bg-surface">
+            {/* alt 用中性描述：识别成功前页面不知道截图内容 */}
+            <img src={previewUrl} alt={strings.recognize.previewAlt} className="block w-full" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              {deck.slots.map((slot) => (
+                <div
+                  key={`${slot.zone}-${slot.row}-${slot.column}`}
+                  className={
+                    "absolute rounded-[3px] border " +
+                    (slot.empty ? "border-dashed border-muted/70" : "border-accent")
+                  }
+                  style={{
+                    left: `${(slot.rect.x / deck.width) * 100}%`,
+                    top: `${(slot.rect.y / deck.height) * 100}%`,
+                    width: `${(slot.rect.width / deck.width) * 100}%`,
+                    height: `${(slot.rect.height / deck.height) * 100}%`,
+                  }}
+                />
+              ))}
+            </div>
+            <figcaption className="sr-only">{strings.recognize.doneTitle}</figcaption>
+          </figure>
+        </section>
+      ) : null}
+    </div>
+  );
+}

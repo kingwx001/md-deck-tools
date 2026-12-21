@@ -1,0 +1,163 @@
+// 结果确认表聚合逻辑（confirm.ts）的单测：同卡聚合份数、档位分列、
+// 用户覆盖（候选点选 / 搜索替换）并入与新增、picked 徽标语义、空区。
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { buildConfirmTable, zonesFromConfirmTable, type ConfirmOverrides } from "./confirm.ts";
+import type { MatchResult } from "./match.ts";
+import type { PixelRect, ZoneId } from "./layout.ts";
+import type { RecognizedCell, RecognizedDeck } from "./pipeline.ts";
+
+const RECT: PixelRect = { x: 0, y: 0, width: 50, height: 78 };
+
+function cell(zone: ZoneId, result: MatchResult): RecognizedCell {
+  return { zone, row: 0, column: 0, rect: RECT, badgeDetected: false, result };
+}
+
+function confirmed(id: number): MatchResult {
+  return { tier: "confirmed", cardId: id, distance: 4 };
+}
+
+function candidates(ids: [number, number, number, number, number]): MatchResult {
+  return {
+    tier: "candidates",
+    candidates: ids.map((cardId, i) => ({ cardId, distance: 11 + i })),
+    bestDistance: 11,
+  };
+}
+
+const UNRECOGNIZED: MatchResult = { tier: "unrecognized", bestDistance: 18 };
+
+/** cells 顺序即 deck.cells 顺序（主区在前、行优先）；counts/totals 是 pipeline 产物但确认表不读它们 */
+function deckOf(cells: RecognizedCell[]): RecognizedDeck {
+  return {
+    layoutId: "deck-edit",
+    width: 719,
+    height: 802,
+    cells,
+    slots: cells.map((c) => ({ ...c, empty: false })),
+    counts: { main: [], extra: [] },
+    totals: { main: 0, extra: 0 },
+  };
+}
+
+describe("buildConfirmTable", () => {
+  it("同卡聚合成一行展示份数，候选 / 未识别每格单独一行等待处理", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)),
+      cell("main", confirmed(483)),
+      cell("main", confirmed(483)),
+      cell("main", confirmed(41546)),
+      cell("main", candidates([1, 2, 3, 4, 5])),
+      cell("main", UNRECOGNIZED),
+      cell("extra", confirmed(999)),
+    ]);
+    const table = buildConfirmTable(deck, new Map());
+
+    const { rows, assigned, filled } = table.zones.main;
+    assert.deepEqual(
+      rows.map((row) => row.kind),
+      ["card", "card", "candidates", "unrecognized"],
+    );
+    const [rowA, rowB, rowCand, rowUnrec] = rows;
+    assert.deepEqual(rowA, { kind: "card", cardId: 483, count: 3, picked: false });
+    assert.deepEqual(rowB, { kind: "card", cardId: 41546, count: 1, picked: false });
+    assert.equal(rowCand.kind, "candidates");
+    assert.deepEqual(rowCand.candidates, [1, 2, 3, 4, 5].map((cardId, i) => ({ cardId, distance: 11 + i })));
+    assert.equal(rowCand.cellIndex, 4);
+    assert.equal(rowUnrec.kind, "unrecognized");
+    assert.equal(rowUnrec.cellIndex, 5);
+    assert.equal(assigned, 4);
+    assert.equal(filled, 6);
+    assert.deepEqual(table.zones.extra.rows, [{ kind: "card", cardId: 999, count: 1, picked: false }]);
+    assert.deepEqual(table.tiers, { confirmed: 5, candidates: 1, unrecognized: 1 });
+    assert.deepEqual(table.totals, { main: 4, extra: 1 });
+  });
+
+  it("候选点选并入已有卡行：份数 +1、标记手选、候选行消失", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)),
+      cell("main", confirmed(483)),
+      cell("main", confirmed(483)),
+      cell("main", candidates([483, 2, 3, 4, 5])),
+    ]);
+    const overrides: ConfirmOverrides = new Map([[3, 483]]);
+    const table = buildConfirmTable(deck, overrides);
+
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 4, picked: true }]);
+    assert.equal(table.zones.main.assigned, 4);
+    assert.deepEqual(table.tiers, { confirmed: 4, candidates: 0, unrecognized: 0 });
+    assert.deepEqual(table.totals, { main: 4, extra: 0 });
+  });
+
+  it("搜索替换未识别格：换成已有卡并入原行，换成新卡按格位顺序追加新行", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)),
+      cell("main", UNRECOGNIZED),
+      cell("main", UNRECOGNIZED),
+      cell("main", confirmed(41546)),
+    ]);
+    // 一格换成已有的 483，另一格换成库里的新卡 41142661
+    const overrides: ConfirmOverrides = new Map([
+      [1, 483],
+      [2, 41142661],
+    ]);
+    const table = buildConfirmTable(deck, overrides);
+
+    assert.deepEqual(table.zones.main.rows, [
+      { kind: "card", cardId: 483, count: 2, picked: true },
+      { kind: "card", cardId: 41142661, count: 1, picked: true },
+      { kind: "card", cardId: 41546, count: 1, picked: false },
+    ]);
+    assert.deepEqual(table.tiers, { confirmed: 4, candidates: 0, unrecognized: 0 });
+  });
+
+  it("纯机器确认的行不标手选；混合行只要有一格手选就标手选", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)),
+      cell("main", candidates([483, 2, 3, 4, 5])),
+      cell("extra", confirmed(999)),
+      cell("extra", UNRECOGNIZED),
+    ]);
+    const overrides: ConfirmOverrides = new Map([
+      [1, 483],
+      [3, 777],
+    ]);
+    const table = buildConfirmTable(deck, overrides);
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 2, picked: true }]);
+    assert.deepEqual(table.zones.extra.rows, [
+      { kind: "card", cardId: 999, count: 1, picked: false },
+      { kind: "card", cardId: 777, count: 1, picked: true },
+    ]);
+  });
+
+  it("空区输出空行列表，不影响另一区；未知格位下标的覆盖被忽略", () => {
+    const deck = deckOf([cell("main", confirmed(483))]);
+    const overrides: ConfirmOverrides = new Map([
+      [99, 1],
+      [0, 483],
+    ]);
+    const table = buildConfirmTable(deck, overrides);
+    assert.deepEqual(table.zones.extra, { zone: "extra", rows: [], assigned: 0, filled: 0 });
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 1, picked: true }]);
+    assert.deepEqual(table.totals, { main: 1, extra: 0 });
+  });
+
+  it("zonesFromConfirmTable：已定卡行按份数展开，候选 / 未识别格不进卡组，侧卡组恒空", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)),
+      cell("main", confirmed(483)),
+      cell("main", confirmed(41546)),
+      cell("main", candidates([1, 2, 3, 4, 5])),
+      cell("main", UNRECOGNIZED),
+      cell("extra", confirmed(999)),
+      cell("extra", candidates([888, 2, 3, 4, 5])),
+    ]);
+    const table = buildConfirmTable(deck, new Map([[3, 41142661]]));
+    // 换上的新卡按格位顺序追加在 41546 之后（与 3.3「新卡追加新行」语义一致）
+    assert.deepEqual(zonesFromConfirmTable(table), {
+      main: [483, 483, 41546, 41142661],
+      extra: [999],
+      side: [],
+    });
+  });
+});
