@@ -86,7 +86,7 @@ export function DeckCodeDirectView({ code }: { code?: string }) {
       ) : null}
       {phase.kind === "ready" && catalogState.status === "ready" ? (
         <>
-          <DeckReadOnlyView deck={deckFromLookup(phase.result)} catalog={catalogState.catalog} />
+          <DeckReadOnlyView deck={deckFromLookup(phase.result, catalogState.catalog)} catalog={catalogState.catalog} />
           <p className="text-xs text-muted">{strings.deckCode.sourceNote}</p>
         </>
       ) : null}

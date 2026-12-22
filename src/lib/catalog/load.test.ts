@@ -80,6 +80,10 @@ test("并发调用共享同一次请求，结果带卡号索引与 MD 卡池计�
   assert.ok(dragon);
   assert.equal(dragon.md?.nameZh, "青眼白龙");
   assert.equal(catalog.cardsById.get(999999), undefined);
+  // konamiId 索引：官方库 cid → 卡片记录；konamiId 为 null 的卡不入索引
+  assert.equal(catalog.cardsByKonamiId.get(4007)?.id, 89631139);
+  assert.equal(catalog.cardsByKonamiId.get(5849)?.md, null);
+  assert.equal(catalog.cardsByKonamiId.get(999999), undefined);
   assert.equal(catalog.mdCount, 2);
   assert.deepEqual(catalog.banlist, BANLIST);
 });

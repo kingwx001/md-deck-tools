@@ -3,13 +3,24 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useCatalog } from "../../hooks/use-catalog.ts";
-import { deckFromLookup } from "../../lib/deck-code/api-client.ts";
 import type { Deck } from "../../lib/deck/types.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 import { fetchDeckShare } from "../../lib/share/api-client.ts";
 import { resolveDeckView } from "../../lib/share/view-params.ts";
 import { DeckCodeDirectView } from "../deck-code/DeckCodeDirectView.tsx";
 import { DeckReadOnlyView } from "./DeckReadOnlyView.tsx";
+
+/** 分享 / 内嵌 payload 的卡号已是本站卡号，直接纯拷贝转 Deck（与 deckFromLookup 的 cid 映射区分开） */
+function toDeck(input: { name: string; main: readonly number[]; extra: readonly number[]; side: readonly number[] }): Deck {
+  return {
+    id: "readonly-view",
+    name: input.name || strings.deck.defaultName,
+    main: [...input.main],
+    extra: [...input.extra],
+    side: [...input.side],
+    updatedAt: 0,
+  };
+}
 
 export interface DeckViewerParams {
   s?: string;
@@ -85,7 +96,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     void fetchDeckShare(remoteId).then((result) => {
       if (!active) return;
       if (result.ok) {
-        setRemote({ key: requestKey, state: { status: "ready", deck: deckFromLookup(result.share) } });
+        setRemote({ key: requestKey, state: { status: "ready", deck: toDeck(result.share) } });
       } else {
         setRemote({
           key: requestKey,
@@ -104,7 +115,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
   );
 
   const deck: Deck | null = useMemo(() => {
-    if (view.kind === "embedded") return deckFromLookup(view);
+    if (view.kind === "embedded") return toDeck(view);
     if (view.kind === "remote" && remoteState.status === "ready") return remoteState.deck;
     return null;
   }, [view, remoteState]);

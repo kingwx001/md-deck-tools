@@ -10,6 +10,8 @@ export type Catalog = {
   cards: readonly CatalogCard[];
   /** 卡号 → 卡片记录；卡号在构建期已保证唯一 */
   cardsById: ReadonlyMap<number, CatalogCard>;
+  /** 官方库 cid（konamiId）→ 卡片记录；konamiId 为 null 的卡不入索引；官方卡组码查询用它映射回本站卡号 */
+  cardsByKonamiId: ReadonlyMap<number, CatalogCard>;
   /** 在 MD 卡池内的卡片数 */
   mdCount: number;
   banlist: CatalogBanlist;
@@ -53,11 +55,16 @@ async function fetchCatalog(options: LoadCatalogOptions): Promise<CatalogResult>
     const cards = parseCards(rawCards);
     const banlist = parseBanlist(rawBanlist);
     const cardsById = new Map(cards.map((card) => [card.id, card] as const));
+    const cardsByKonamiId = new Map<number, CatalogCard>();
+    for (const card of cards) {
+      if (card.konamiId !== null) cardsByKonamiId.set(card.konamiId, card);
+    }
     return {
       ok: true,
       catalog: {
         cards,
         cardsById,
+        cardsByKonamiId,
         mdCount: cards.reduce((count, card) => (card.md !== null ? count + 1 : count), 0),
         banlist,
       },

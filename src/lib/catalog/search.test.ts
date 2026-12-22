@@ -13,6 +13,7 @@ function catalogOf(cards: CatalogCard[]): Catalog {
   return {
     cards,
     cardsById: new Map(cards.map((c) => [c.id, c] as const)),
+    cardsByKonamiId: new Map(cards.flatMap((c) => (c.konamiId === null ? [] : [[c.konamiId, c] as const]))),
     mdCount: cards.reduce((count, c) => (c.md !== null ? count + 1 : count), 0),
     banlist: { source: "master-duel", date: "2026-01-01", limits: {} },
   };

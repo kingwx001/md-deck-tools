@@ -38,6 +38,9 @@ function catalogFixture(): Catalog {
   return {
     cards,
     cardsById: new Map(cards.map((card) => [card.id, card] as const)),
+    cardsByKonamiId: new Map(
+      cards.flatMap((card) => (card.konamiId === null ? [] : [[card.konamiId, card] as const])),
+    ),
     mdCount: cards.length - 1,
     banlist: { source: "master-duel", date: "2026-01-01", limits: { "11111111": 0, "22222222": 1, "33333333": 2 } },
   };

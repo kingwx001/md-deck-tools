@@ -1,6 +1,7 @@
 // 浏览器端调用卡组码查询 API（/api/deck-code）的封装；Result 风格，
 // reason 与查询页状态机对齐（invalid / not-found / upstream / rate-limited）。
 // 网络失败与非 JSON 响应统一归 upstream——UI 上同为「重试 + 官方库降级外链」。
+import type { Catalog } from "../catalog/load.ts";
 import type { Deck } from "../deck/types.ts";
 import { strings } from "../i18n/strings.zh-CN.ts";
 import type { DeckCodeLookupSuccess } from "./lookup-server.ts";
@@ -39,16 +40,21 @@ export function parseDeckCodeSuccess(value: unknown): DeckCodeLookupSuccess | nu
   };
 }
 
-/** 查询结果转只读展示用的 Deck：无卡组名时回退默认名；id 固定，不进本地卡组存储。 */
+/**
+ * 查询结果转只读展示用的 Deck：官方库 cid 经卡片库 konamiId → 本站卡号映射，
+ * 未命中的 cid 原样保留走未知卡回退；无卡组名时回退默认名；id 固定，不进本地卡组存储。
+ */
 export function deckFromLookup(
   input: Pick<DeckCodeLookupSuccess, "name" | "main" | "extra" | "side">,
+  catalog: Catalog,
 ): Deck {
+  const toCardId = (cid: number): number => catalog.cardsByKonamiId.get(cid)?.id ?? cid;
   return {
     id: "readonly-view",
     name: input.name || strings.deck.defaultName,
-    main: [...input.main],
-    extra: [...input.extra],
-    side: [...input.side],
+    main: input.main.map(toCardId),
+    extra: input.extra.map(toCardId),
+    side: input.side.map(toCardId),
     updatedAt: 0,
   };
 }
