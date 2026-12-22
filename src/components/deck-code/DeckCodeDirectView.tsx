@@ -8,6 +8,7 @@ import type { DeckCodeLookupSuccess } from "../../lib/deck-code/lookup-server.ts
 import { normalizeDeckCodeInput } from "../../lib/deck-code/normalize.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 import { DeckReadOnlyView } from "../deck/DeckReadOnlyView.tsx";
+import { DeckSkeleton } from "../deck/DeckSkeleton.tsx";
 import { MessageCard } from "../deck/DeckViewer.tsx";
 import { DeckCodeErrorCard, deckCodeFailureMessage } from "./DeckCodeErrorCard.tsx";
 
@@ -53,7 +54,7 @@ export function DeckCodeDirectView({ code }: { code?: string }) {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
       <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.nav.deckCode}</h1>
 
-      {phase.kind === "loading" ? <MessageCard message={strings.deckCode.loading} backHome={false} /> : null}
+      {phase.kind === "loading" ? <DeckSkeleton /> : null}
 
       {phase.kind === "invalid" ? (
         <DeckCodeErrorCard message={strings.deckCode.invalidInput}>
@@ -64,7 +65,7 @@ export function DeckCodeDirectView({ code }: { code?: string }) {
       ) : null}
 
       {phase.kind === "failed" && phase.reason === "not-found" ? (
-        <MessageCard message={strings.deckCode.notFound} />
+        <MessageCard message={strings.deckCode.notFound} tone="alert" />
       ) : null}
 
       {phase.kind === "failed" && (phase.reason === "upstream" || phase.reason === "rate-limited") ? (
@@ -78,9 +79,7 @@ export function DeckCodeDirectView({ code }: { code?: string }) {
         </DeckCodeErrorCard>
       ) : null}
 
-      {phase.kind === "ready" && catalogState.status === "loading" ? (
-        <MessageCard message={strings.catalog.loading} backHome={false} />
-      ) : null}
+      {phase.kind === "ready" && catalogState.status === "loading" ? <DeckSkeleton /> : null}
       {phase.kind === "ready" && catalogState.status === "error" ? (
         <DeckCodeErrorCard message={strings.catalog.loadFailed} onRetry={retryCatalog} />
       ) : null}

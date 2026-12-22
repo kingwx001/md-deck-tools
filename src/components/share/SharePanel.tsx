@@ -91,7 +91,12 @@ export function SharePanel({ deck }: { deck: Deck }) {
       ) : null}
 
       <div className="mt-3 empty:mt-0">
-        <CopyFeedback notice={notice} manualCopy={manualCopy} onClose={() => setManualCopy(null)} />
+        <CopyFeedback
+          notice={notice}
+          manualCopy={manualCopy}
+          onClose={() => setManualCopy(null)}
+          onNoticeClear={() => setNotice(null)}
+        />
       </div>
     </section>
   );

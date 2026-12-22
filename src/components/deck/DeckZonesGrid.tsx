@@ -61,7 +61,8 @@ export function DeckZonesGrid({
                   const notInMd = !card || card.md === null;
                   return (
                     <li key={id} className="flex min-w-0 flex-col gap-1" title={`${name} ×${copies}`}>
-                      <div className="relative">
+                      {/* hover 高亮卡图框：只读浏览时快速定位光标所在卡 */}
+                      <div className="relative rounded-sm transition-shadow hover:ring-2 hover:ring-accent/50">
                         <CardImage cardId={id} alt={strings.card.imageAlt(name)} size="half" />
                         {copies > 1 ? (
                           <span className="absolute bottom-1 right-1 rounded bg-ink/85 px-1.5 py-0.5 text-xs font-semibold text-white">
@@ -69,6 +70,7 @@ export function DeckZonesGrid({
                           </span>
                         ) : null}
                       </div>
+                      <span className={card ? "truncate text-xs text-ink" : "break-all text-xs text-ink"}>{name}</span>
                       <span className={card ? "truncate text-xs text-ink" : "break-all text-xs text-ink"}>{name}</span>
                       {notInMd ? (
                         <span className="self-start rounded bg-sunken px-1 py-0.5 text-[10px] leading-tight text-muted">

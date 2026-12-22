@@ -18,7 +18,7 @@ export interface DeckCodeErrorCardProps {
 export function DeckCodeErrorCard({ message, onRetry, officialCode, children }: DeckCodeErrorCardProps) {
   return (
     <div className="flex flex-col items-start gap-4 rounded-2xl border border-line bg-surface p-6">
-      <p role="status" className="text-base text-ink">
+      <p role="alert" className="text-base text-ink">
         {message}
       </p>
       <div className="flex flex-wrap items-center gap-3">

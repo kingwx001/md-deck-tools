@@ -2,17 +2,14 @@
 
 import { useCatalog } from "../../hooks/use-catalog.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
+import { LoadingStatus } from "../share/Loading.tsx";
 
 /** 首页的卡片库状态条：加载中 → 就绪（张数概览），失败时给出重试入口 */
 export function CatalogStatus() {
   const { state, retry } = useCatalog();
 
   if (state.status === "loading") {
-    return (
-      <p role="status" className="text-sm text-muted">
-        {strings.catalog.loading}
-      </p>
-    );
+    return <LoadingStatus message={strings.catalog.loading} />;
   }
   if (state.status === "error") {
     return (

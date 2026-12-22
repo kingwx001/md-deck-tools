@@ -9,6 +9,8 @@ import type { DeckCodeLookupSuccess } from "../../lib/deck-code/lookup-server.ts
 import { normalizeDeckCodeInput } from "../../lib/deck-code/normalize.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 import { DeckReadOnlyView } from "../deck/DeckReadOnlyView.tsx";
+import { DeckSkeleton } from "../deck/DeckSkeleton.tsx";
+import { LoadingStatus } from "../share/Loading.tsx";
 import { DeckCodeErrorCard, deckCodeFailureMessage } from "./DeckCodeErrorCard.tsx";
 
 type Phase =
@@ -93,11 +95,7 @@ export function DeckCodeLookup({ initialCode }: { initialCode?: string }) {
         ) : null}
       </form>
 
-      {phase.kind === "loading" ? (
-        <p role="status" className="text-sm text-muted">
-          {strings.deckCode.loading}
-        </p>
-      ) : null}
+      {phase.kind === "loading" ? <LoadingStatus message={strings.deckCode.loading} /> : null}
 
       {phase.kind === "failed" ? (
         <DeckCodeErrorCard
@@ -107,13 +105,7 @@ export function DeckCodeLookup({ initialCode }: { initialCode?: string }) {
         />
       ) : null}
 
-      {phase.kind === "ready" && catalogState.status === "loading" ? (
-        <div className="rounded-2xl border border-line bg-surface p-6">
-          <p role="status" className="text-base text-ink">
-            {strings.catalog.loading}
-          </p>
-        </div>
-      ) : null}
+      {phase.kind === "ready" && catalogState.status === "loading" ? <DeckSkeleton /> : null}
       {phase.kind === "ready" && catalogState.status === "error" ? (
         <DeckCodeErrorCard message={strings.catalog.loadFailed} onRetry={retryCatalog} />
       ) : null}

@@ -9,6 +9,7 @@ import { fetchDeckShare } from "../../lib/share/api-client.ts";
 import { resolveDeckView } from "../../lib/share/view-params.ts";
 import { DeckCodeDirectView } from "../deck-code/DeckCodeDirectView.tsx";
 import { DeckReadOnlyView } from "./DeckReadOnlyView.tsx";
+import { DeckSkeleton } from "./DeckSkeleton.tsx";
 
 /** 分享 / 内嵌 payload 的卡号已是本站卡号，直接纯拷贝转 Deck（与 deckFromLookup 的 cid 映射区分开） */
 function toDeck(input: { name: string; main: readonly number[]; extra: readonly number[]; side: readonly number[] }): Deck {
@@ -35,19 +36,22 @@ type RemoteState =
   | { status: "not-found" }
   | { status: "failed" };
 
-/** 消息卡：正文 + 可选重试 + 可选返回首页；查看页与卡组码直达查看的错误分支共用 */
+/** 消息卡：正文 + 可选重试 + 可选返回首页；查看页与卡组码直达查看的错误分支共用。
+ * tone=alert 时按错误播报（role=alert），加载等中性消息保持默认的 polite status */
 export function MessageCard({
   message,
   retry,
   backHome = true,
+  tone = "status",
 }: {
   message: string;
   retry?: () => void;
   backHome?: boolean;
+  tone?: "status" | "alert";
 }) {
   return (
     <div className="flex flex-col items-start gap-4 rounded-2xl border border-line bg-surface p-6">
-      <p role="status" className="text-base text-ink">
+      <p role={tone} className="text-base text-ink">
         {message}
       </p>
       <div className="flex items-center gap-3">
@@ -135,7 +139,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.share.readOnly}</h1>
-        <MessageCard message={strings.share.notFound} />
+        <MessageCard message={strings.share.notFound} tone="alert" />
       </div>
     );
   }
@@ -143,7 +147,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.share.readOnly}</h1>
-        <MessageCard message={strings.share.loadFailed} retry={() => setAttempt((n) => n + 1)} />
+        <MessageCard message={strings.share.loadFailed} retry={() => setAttempt((n) => n + 1)} tone="alert" />
       </div>
     );
   }
@@ -151,7 +155,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.share.readOnly}</h1>
-        <MessageCard message={strings.share.loading} backHome={false} />
+        <DeckSkeleton />
       </div>
     );
   }
@@ -159,7 +163,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.share.readOnly}</h1>
-        <MessageCard message={strings.catalog.loading} backHome={false} />
+        <DeckSkeleton />
       </div>
     );
   }
@@ -167,7 +171,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.share.readOnly}</h1>
-        <MessageCard message={strings.catalog.loadFailed} retry={retryCatalog} />
+        <MessageCard message={strings.catalog.loadFailed} retry={retryCatalog} tone="alert" />
       </div>
     );
   }

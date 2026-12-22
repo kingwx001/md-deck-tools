@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDecks } from "../../hooks/use-decks.ts";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import { stringifyYdke } from "../../lib/codec/ydke.ts";
@@ -25,6 +25,11 @@ export function DeckReadOnlyView({ deck, catalog }: DeckReadOnlyViewProps) {
   const { store } = useDecks();
   const [notice, setNotice] = useState<string | null>(null);
   const [manualCopy, setManualCopy] = useState<string | null>(null);
+  // 查询出结果后把焦点移到卡组名：键盘与读屏用户能立刻感知结果已就绪
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, [deck]);
 
   const copyToEditor = (): void => {
     store.importDeck({ main: deck.main, extra: deck.extra, side: deck.side }, deck.name);
@@ -47,7 +52,9 @@ export function DeckReadOnlyView({ deck, catalog }: DeckReadOnlyViewProps) {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="truncate text-2xl font-bold tracking-tight text-ink">{deck.name}</h1>
+          <h1 ref={titleRef} tabIndex={-1} className="truncate rounded text-2xl font-bold tracking-tight text-ink outline-accent focus-visible:outline-2">
+            {deck.name}
+          </h1>
           <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-muted">
             {strings.share.readOnly}
           </span>
@@ -77,7 +84,12 @@ export function DeckReadOnlyView({ deck, catalog }: DeckReadOnlyViewProps) {
         </div>
       </div>
 
-      <CopyFeedback notice={notice} manualCopy={manualCopy} onClose={() => setManualCopy(null)} />
+      <CopyFeedback
+        notice={notice}
+        manualCopy={manualCopy}
+        onClose={() => setManualCopy(null)}
+        onNoticeClear={() => setNotice(null)}
+      />
       <DeckValidationPanel deck={deck} catalog={catalog} />
       <DeckZonesGrid deck={deck} cardsById={catalog.cardsById} />
     </div>

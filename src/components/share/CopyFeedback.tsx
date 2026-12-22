@@ -1,17 +1,28 @@
 "use client";
 
+import { useEffect } from "react";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 
-/** 复制结果反馈：成功提示「已复制」；剪贴板不可用时展示只读文本供手动复制 */
+// 复制结果反馈：成功提示「已复制」并自动消失；剪贴板不可用时展示只读文本供手动复制
+const NOTICE_CLEAR_MS = 2500;
+
 export function CopyFeedback({
   notice,
   manualCopy,
   onClose,
+  onNoticeClear,
 }: {
   notice: string | null;
   manualCopy: string | null;
   onClose: () => void;
+  /** 提供时成功提示会在短暂停留后自动清除（由调用方清 notice 状态） */
+  onNoticeClear?: () => void;
 }) {
+  useEffect(() => {
+    if (notice === null || onNoticeClear === undefined) return;
+    const timer = setTimeout(onNoticeClear, NOTICE_CLEAR_MS);
+    return () => clearTimeout(timer);
+  }, [notice, onNoticeClear]);
   return (
     <>
       {notice ? (
