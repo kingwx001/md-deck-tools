@@ -25,4 +25,4 @@
 
 - [x] 5.1 `pnpm build` 通过；既有 `node --test` 全量回归不受影响（278/278；实现期首次因指南页组件内直书正文被 conventions 守卫拦截，已按约定把全部正文迁入 strings `guide` 区）。
 - [x] 5.2 dev server 手动验收：`/import-to-game`、`/deck?code=`、首页口径经 SSR HTML 验证；编辑器与识别页为客户端水合渲染，链接以生产 chunk 含文案 + 构建通过为据。
-- [ ] 5.3 归档变更、同步主规格、commit + push。
+- [x] 5.3 归档变更、同步主规格、commit + push。
