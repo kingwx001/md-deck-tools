@@ -13,8 +13,12 @@ import { isPhash, phash } from "../image/phash.ts";
 
 /** 汉明距离 ≤ 该值判为确定命中 */
 export const CONFIRMED_DISTANCE_MAX = 10;
-/** 确定线之上、汉明距离 ≤ 该值的进入候选档 */
-export const CANDIDATE_DISTANCE_MAX = 13;
+/** 确定线之上、汉明距离 ≤ 该值的进入候选档。
+ * 2026-12-22 真样本宽网标定：同卡不同格的距离抖动可达 16（7 个未识别格全落在 14–16，
+ * 其中就有别格已 ≤10 确认的同卡），原候选线 13 把它们全部推出点选档、只留手动搜索。
+ * 放宽到 16 后真样本 75 格无一落入「只能搜索」；确认线 10 不动——噪声格球内最小距离 12
+ * 依旧进不了自动确认，候选档本就要用户点选，多出的假候选只影响建议列表不影响正确性。 */
+export const CANDIDATE_DISTANCE_MAX = 16;
 /** 候选档最多带出的条数 */
 export const CANDIDATE_LIMIT = 5;
 

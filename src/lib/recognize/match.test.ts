@@ -99,7 +99,7 @@ test("compileIndex 防御：算法 / 裁剪比例 / 条目形状逐一拒收", (
   assert.throws(() => compileIndex("nope"), /不是对象/, "非对象输入应拒收");
 });
 
-test("matchHash 分档：0/10 确定、11/13 候选、14 未识别（闭边界）", () => {
+test("matchHash 分档：0/10 确定、11/16 候选、17 未识别（闭边界）", () => {
   const single = (hash: string) => compileIndex(fixtureIndex([{ id: 3001, kind: "standard", hash }]));
   assert.deepEqual(matchHash(single(QUERY), QUERY), { tier: "confirmed", cardId: 3001, distance: 0 });
   assert.deepEqual(matchHash(single(hashWithBits(range(0, 9))), QUERY), { tier: "confirmed", cardId: 3001, distance: 10 });
@@ -109,10 +109,10 @@ test("matchHash 分档：0/10 确定、11/13 候选、14 未识别（闭边界�
   assert.deepEqual(eleven.candidates, [{ cardId: 3001, distance: 11 }]);
   assert.equal(eleven.bestDistance, 11);
 
-  const thirteen = matchHash(single(hashWithBits(range(0, 12))), QUERY);
-  assert.ok(thirteen.tier === "candidates" && thirteen.bestDistance === 13, "距离 13 仍是候选（闭边界）");
+  const sixteen = matchHash(single(hashWithBits(range(0, 15))), QUERY);
+  assert.ok(sixteen.tier === "candidates" && sixteen.bestDistance === 16, "距离 16 仍是候选（闭边界）");
 
-  assert.deepEqual(matchHash(single(hashWithBits(range(0, 13))), QUERY), { tier: "unrecognized", bestDistance: 14 });
+  assert.deepEqual(matchHash(single(hashWithBits(range(0, 16))), QUERY), { tier: "unrecognized", bestDistance: 17 });
 
   assert.throws(() => matchHash(single(QUERY), "nothex-nothex-"), /哈希/, "非法查询哈希应拒收");
 });
@@ -130,7 +130,7 @@ test("matchHash 候选：按距离升序、最多 5 条、距离与 hammingDista
   ];
   const index = compileIndex(fixtureIndex(entries));
   const result = matchHash(index, QUERY);
-  assert.ok(result.tier === "candidates", "全部条目距离 ≤13，应为候选档");
+  assert.ok(result.tier === "candidates", "全部条目距离 ≤16，应为候选档");
   assert.equal(result.candidates.length, CANDIDATE_LIMIT, "候选应截断为前 5");
   assert.deepEqual(result.candidates.map((candidate) => candidate.distance), [11, 11, 11, 12, 12]);
   assert.deepEqual(
@@ -345,9 +345,9 @@ function noiseCell(): Uint8ClampedArray {
   return pixels;
 }
 
-test("matchCell：噪声格未识别（平移搜索也够不着候选档）", async () => {
+test("matchCell：噪声格进不了确认档（候选线放宽后允许带假候选，确认线 10 不变）", async () => {
   const result = matchCell(await realIndex(), noiseCell(), CELL_W, CELL_H);
-  assert.ok(result.tier === "unrecognized", `噪声格不应有任何候选，实际 ${JSON.stringify(result)}`);
+  assert.ok(result.tier !== "confirmed", `噪声格不应被自动确认，实际 ${JSON.stringify(result)}`);
   assert.ok(
     result.bestDistance >= 12,
     `平移容差标定（2026-12-21 探针）：曼哈顿球 r≤2 下新鲜噪声最小 12、确认线 10 留 2 位余量；本格实测 14，实际 ${result.bestDistance}`,
