@@ -46,9 +46,9 @@ function fixture(): Fixture {
       ],
     },
     masterDuelRaw: [
-      masterDuelCard("Blue-Eyes White Dragon", { sc_name: "青眼白龙", rarity: "UR" }),
+      masterDuelCard("Blue-Eyes White Dragon", { sc_name: "青眼白龙", rarity: "UR", sc_text: "以高攻击力著称的传说之龙。" }),
       masterDuelCard("Falchionβ", { sc_name: undefined }),
-      masterDuelCard("Mariña, Princess of Sunflowers"),
+      masterDuelCard("Mariña, Princess of Sunflowers", { sc_text: "这张卡召唤成功时才能发动。" }),
       masterDuelCard("Spell Reactor ・RE"),
       masterDuelCard("Ghost Card"),
     ],
@@ -60,8 +60,8 @@ function indexById<T extends { id: number }>(cards: ReadonlyArray<T>): Map<numbe
   return new Map(cards.map((card) => [card.id, card] as const));
 }
 
-test("按规范化英文名连接 MD 整包：稀有度、简中名进入卡片库，不在 MD 的卡 md 为 null", () => {
-  const { cards, report } = mergeCards(fixture());
+test("按规范化英文名连接 MD 整包：稀有度、简中名、卡文进入合并结果，不在 MD 的卡 md 为 null", () => {
+  const { cards, report, texts } = mergeCards(fixture());
   const byId = indexById(cards);
 
   assert.deepEqual(byId.get(BLUE_EYES), {
@@ -88,6 +88,12 @@ test("按规范化英文名连接 MD 整包：稀有度、简中名进入卡片�
   assert.deepEqual(cards.map((card) => card.id), [20000002, 20000003, 20000004, 20000005, 20000006, BLUE_EYES]);
   assert.deepEqual(report.stats, { cardCount: 6, mdCardCount: 4, extraCardCount: 1, banlistEntries: 2 });
   assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 5, banlist: 4 });
+
+  // MD 主条目的简中卡文按卡号升序落键；没连到 MD（20000005）或缺 sc_text（20000002）的卡不出现
+  assert.deepEqual(texts, {
+    "20000003": "这张卡召唤成功时才能发动。",
+    [String(BLUE_EYES)]: "以高攻击力著称的传说之龙。",
+  });
 });
 
 test("normalizeCardName：NFKC、忽略大小写、合并空白，并抹平变音符号、中点、希腊字母", () => {
@@ -256,6 +262,7 @@ test("缺字段：可选字段缺失时留空并计数；缺卡号或英文名�
     "master-duel.rarity": 1,
     "master-duel.ja_name": 1,
     "master-duel.sc_name": 1,
+    "master-duel.sc_text": 1,
   });
   assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 3, banlist: 4 });
 });

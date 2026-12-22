@@ -3,5 +3,7 @@ export const CATALOG_PATHS = {
   manifest: "/data/manifest.json",
   cards: "/data/cards.json",
   banlist: "/data/banlist.json",
+  /** 卡号 → 简中卡文（card-texts.json）；体积大，界面在卡详情面板首次打开时才懒加载 */
+  cardTexts: "/data/card-texts.json",
   phashIndex: "/data/phash-index.json",
 } as const;

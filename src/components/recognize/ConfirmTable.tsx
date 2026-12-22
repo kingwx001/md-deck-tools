@@ -17,6 +17,7 @@ import {
   type ConfirmZoneTable,
 } from "../../lib/recognize/confirm.ts";
 import type { ZoneId } from "../../lib/recognize/layout.ts";
+import type { CardDetailSelection } from "./CardDetail.tsx";
 
 /** 显示名；卡号不在卡片库里时回退成卡号本身（索引与卡片库同源，正常不会发生） */
 function cardName(catalog: Catalog, cardId: number): string {
@@ -136,42 +137,69 @@ function ConfirmRowItem({
   zone,
   catalog,
   onPick,
+  selected,
+  onSelect,
 }: {
   row: ConfirmRow;
   zone: ZoneId;
   catalog: Catalog;
   onPick: (cellIndex: number, cardId: number) => void;
+  selected: CardDetailSelection | null;
+  onSelect: (selection: CardDetailSelection) => void;
 }) {
   if (row.kind === "card") {
     const name = cardName(catalog, row.cardId);
+    // 详情面板的选中态：确认卡行只按卡号对（不带格位）
+    const isSelected = selected !== null && selected.cellIndex === undefined && selected.cardId === row.cardId;
     return (
-      <li className="flex items-center gap-3 rounded-xl border border-line px-3 py-2">
-        <div className="w-[62px] shrink-0">
-          <CardImage cardId={row.cardId} alt={strings.card.imageAlt(name)} size="thumb" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-ink">{name}</p>
-          <p className="mt-0.5 text-xs text-muted">
-            {strings.card.cardId} {row.cardId}
-          </p>
-        </div>
-        <span className="shrink-0 rounded bg-sunken px-1.5 py-0.5 text-xs font-semibold text-ink">
-          ×{row.count}
-        </span>
-        <TierBadge
-          resolved
-          text={row.picked ? strings.recognize.badgePicked : strings.recognize.badgeConfirmed}
-        />
+      <li>
+        <button
+          type="button"
+          onClick={() => onSelect({ cardId: row.cardId })}
+          aria-pressed={isSelected}
+          className={
+            "flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left outline-accent transition-colors " +
+            (isSelected ? "border-accent" : "border-line")
+          }
+        >
+          <div className="w-[62px] shrink-0">
+            <CardImage cardId={row.cardId} alt={strings.card.imageAlt(name)} size="thumb" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-ink">{name}</p>
+            <p className="mt-0.5 text-xs text-muted">
+              {strings.card.cardId} {row.cardId}
+            </p>
+          </div>
+          <span className="shrink-0 rounded bg-sunken px-1.5 py-0.5 text-xs font-semibold text-ink">
+            ×{row.count}
+          </span>
+          <TierBadge
+            resolved
+            text={row.picked ? strings.recognize.badgePicked : strings.recognize.badgeConfirmed}
+          />
+          <span className="shrink-0 text-xs text-muted">{strings.recognize.detailShow}</span>
+        </button>
       </li>
     );
   }
   if (row.kind === "candidates") {
+    // 详情面板的选中态：候选行按格位对
+    const isSelected = selected !== null && selected.cellIndex === row.cellIndex;
     return (
-      <li className="rounded-xl border border-line px-3 py-2">
-        <div className="flex items-center gap-2">
+      <li className={"rounded-xl border px-3 py-2 transition-colors " + (isSelected ? "border-accent" : "border-line")}>
+        <button
+          type="button"
+          onClick={() =>
+            onSelect({ cardId: row.candidates[0].cardId, cellIndex: row.cellIndex, candidates: row.candidates })
+          }
+          aria-pressed={isSelected}
+          className="flex w-full items-center gap-2 text-left outline-accent"
+        >
           <TierBadge resolved={false} text={strings.recognize.badgeCandidates} />
           <span className="text-sm text-muted">{strings.recognize.candidatesPrompt}</span>
-        </div>
+          <span className="ml-auto shrink-0 text-xs text-muted">{strings.recognize.detailShow}</span>
+        </button>
         <div className="mt-2 flex flex-wrap gap-2">
           {row.candidates.map((candidate) => {
             const name = cardName(catalog, candidate.cardId);
@@ -199,10 +227,14 @@ function ZoneSection({
   zoneTable,
   catalog,
   onPick,
+  selected,
+  onSelect,
 }: {
   zoneTable: ConfirmZoneTable;
   catalog: Catalog;
   onPick: (cellIndex: number, cardId: number) => void;
+  selected: CardDetailSelection | null;
+  onSelect: (selection: CardDetailSelection) => void;
 }) {
   const zoneLabel = zoneTable.zone === "main" ? strings.deck.main : strings.deck.extra;
   return (
@@ -227,6 +259,8 @@ function ZoneSection({
               zone={zoneTable.zone}
               catalog={catalog}
               onPick={onPick}
+              selected={selected}
+              onSelect={onSelect}
             />
           ))}
         </ul>
@@ -239,15 +273,19 @@ export function ConfirmTable({
   table,
   catalog,
   onPick,
+  selected,
+  onSelect,
 }: {
   table: ConfirmTableData;
   catalog: Catalog;
   onPick: (cellIndex: number, cardId: number) => void;
+  selected: CardDetailSelection | null;
+  onSelect: (selection: CardDetailSelection) => void;
 }) {
   return (
     <div className="flex flex-col gap-4">
-      <ZoneSection zoneTable={table.zones.main} catalog={catalog} onPick={onPick} />
-      <ZoneSection zoneTable={table.zones.extra} catalog={catalog} onPick={onPick} />
+      <ZoneSection zoneTable={table.zones.main} catalog={catalog} onPick={onPick} selected={selected} onSelect={onSelect} />
+      <ZoneSection zoneTable={table.zones.extra} catalog={catalog} onPick={onPick} selected={selected} onSelect={onSelect} />
     </div>
   );
 }

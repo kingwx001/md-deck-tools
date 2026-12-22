@@ -23,6 +23,7 @@ import {
 import { useCatalog } from "../../hooks/use-catalog.ts";
 import { useDecks } from "../../hooks/use-decks.ts";
 import { ConfirmTable } from "./ConfirmTable.tsx";
+import { CardDetail, type CardDetailSelection } from "./CardDetail.tsx";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 
 type Phase =
@@ -71,6 +72,21 @@ export function RecognizeShell() {
       return next;
     });
   }, []);
+  // 卡详情面板：点确认表的行打开；候选换选后收起候选区、保留卡详情
+  const [selected, setSelected] = useState<CardDetailSelection | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  // 任何点选（表格缩略图 / 详情面板候选 / 搜索替换）都顺手打开所选卡的详情面板
+  const pickAndShow = useCallback(
+    (cellIndex: number, cardId: number) => {
+      pick(cellIndex, cardId);
+      setSelected({ cardId });
+    },
+    [pick],
+  );
+  // 详情面板随点选更新：把它滚进可视区，方便对照刚点的行
+  useEffect(() => {
+    if (selected !== null) detailRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selected]);
   const confirm = useMemo(() => (deck ? buildConfirmTable(deck, overrides) : null), [deck, overrides]);
   const { store } = useDecks();
   const router = useRouter();
@@ -89,12 +105,13 @@ export function RecognizeShell() {
     router.push("/editor");
   }, [confirm, store, router]);
 
-  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定与预览）
+  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定、详情面板与预览）
   const restart = useCallback(() => {
     revokePreview();
     setPreviewUrl(null);
     setDeck(null);
     setOverrides(new Map());
+    setSelected(null);
     setPhase({ kind: "idle" });
   }, [revokePreview]);
 
@@ -108,6 +125,7 @@ export function RecognizeShell() {
       setPreviewUrl(null);
       setDeck(null);
       setOverrides(new Map());
+      setSelected(null);
       setPhase({ kind: "working", done: 0, total: 0 });
       try {
         const result = await recognizeDeck({
@@ -275,6 +293,17 @@ export function RecognizeShell() {
               </Link>
             </div>
           </div>
+          {/* 卡详情面板：全宽放在摘要卡与对照区之间，点选即更新（不用去右栏里找） */}
+          {selected !== null && catalogState.status === "ready" ? (
+            <div ref={detailRef}>
+              <CardDetail
+                selection={selected}
+                catalog={catalogState.catalog}
+                onClose={() => setSelected(null)}
+                onPick={pickAndShow}
+              />
+            </div>
+          ) : null}
           {/* 左图右表对照：左栏原图（超高时面板内滚动），右栏确认结果独立滚动，逐格核对用。
               断点取 sm：对比场景常在半屏窗口（600–1000px）使用，等不到 lg */}
           <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
@@ -323,7 +352,13 @@ export function RecognizeShell() {
                   </button>
                 </div>
               ) : (
-                <ConfirmTable table={confirm} catalog={catalogState.catalog} onPick={pick} />
+                <ConfirmTable
+                  table={confirm}
+                  catalog={catalogState.catalog}
+                  onPick={pickAndShow}
+                  selected={selected}
+                  onSelect={setSelected}
+                />
               )}
             </div>
           </div>

@@ -31,7 +31,7 @@ export type BuildCardsResult = {
 export async function buildCards(options: BuildCardsOptions = {}): Promise<BuildCardsResult> {
   const [ygoprodeck, masterDuel, banlistSource] = await loadAll(["ygoprodeck", "masterDuel", "banlist"], options);
 
-  const { cards, banlist, report } = mergeCards({
+  const { cards, banlist, texts, report } = mergeCards({
     ygoprodeck: parseJson(ygoprodeck, SOURCES.ygoprodeck),
     masterDuelRaw: parseJson(masterDuel, SOURCES.masterDuel),
     banlist: parseJson(banlistSource, SOURCES.banlist),
@@ -50,6 +50,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
   const files: ReadonlyArray<readonly [path: string, content: string]> = [
     [join(publicDir, CATALOG_PATHS.cards), `${JSON.stringify(cards)}\n`],
     [join(publicDir, CATALOG_PATHS.banlist), `${JSON.stringify(banlist)}\n`],
+    [join(publicDir, CATALOG_PATHS.cardTexts), `${JSON.stringify(texts)}\n`],
     [join(publicDir, CATALOG_PATHS.manifest), `${JSON.stringify(manifest, null, 2)}\n`],
   ];
   await writeAllAtomically(files);
@@ -59,6 +60,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
     manifest,
     banlist,
     report,
+    texts,
     sources: [
       { label: SOURCES.ygoprodeck.label, count: report.sourceCounts.ygoprodeck, loaded: ygoprodeck },
       { label: SOURCES.masterDuel.label, count: report.sourceCounts.masterDuel, loaded: masterDuel },
@@ -112,6 +114,7 @@ type ReportContext = {
   manifest: CatalogManifest;
   banlist: CatalogBanlist;
   report: MergeReport;
+  texts: Record<string, string>;
   sources: ReadonlyArray<{ label: string; count: number; loaded: LoadedSource }>;
 };
 
@@ -124,6 +127,7 @@ export function formatBuildReport(context: ReportContext): string[] {
       `额外卡组 ${formatCount(report.stats.extraCardCount)} 张`,
     `  禁限表 ${banlist.source} · ${banlist.date}：${formatCount(manifest.banlist.entries)} 条` +
       `（禁止 ${levels.banned}、限制 ${levels.limited}、准限制 ${levels.semiLimited}）`,
+    `  卡牌文本 ${formatCount(Object.keys(context.texts).length)} 条：MD 卡池的简中效果文本`,
     "数据源",
     ...context.sources.map(
       ({ label, count, loaded }) => `  ${label}：${formatCount(count)} 条，${describeLoaded(loaded)}`,

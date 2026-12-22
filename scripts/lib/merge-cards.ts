@@ -1,7 +1,8 @@
 // 把三个数据源合并成站点使用的卡片库。纯函数：不发请求、不读写文件，输入是已解析的 JSON，输出可以直接序列化成 public/data/ 下的产物。
 //
 //   YGOPRODeck cardinfo.php?misc=yes     主表：卡号、英文名、类型、Konami ID
-//   yaml-yugi master-duel-raw.json       MD 卡池：英文名、简中名、稀有度（按规范化后的英文名连接）
+//   yaml-yugi master-duel-raw.json       MD 卡池：英文名、简中名、稀有度（按规范化后的英文名连接）；
+//                                        条目里的简中卡文（sc_text）随连接带出，单独成 card-texts.json 产物
 //   yaml-yugi-limit-regulation           MD 禁限表：Konami ID → 禁限等级（按 Konami ID 映射成卡号）
 //
 // 顶层结构不对（拿到的不是预期的文件）时抛错，构建应当失败；单条记录的问题只写进报告，不中断。
@@ -142,11 +143,20 @@ export type MergeResult = {
   /** 按 id 升序 */
   cards: CatalogCard[];
   banlist: CatalogBanlist;
+  /** 卡号 → 简中卡文（MD 主条目的 sc_text；没连到 MD 条目或 sc_text 缺失的卡不出现），按卡号升序落键 */
+  texts: Record<string, string>;
   report: MergeReport;
 };
 
 type YgoprodeckCard = { id: number; name: string; type: string; frameType: string; konamiId: string | null };
-type MasterDuelEntry = { title: string; name: string; rarity: string | null; nameJa: string | null; nameZh: string | null };
+type MasterDuelEntry = {
+  title: string;
+  name: string;
+  rarity: string | null;
+  nameJa: string | null;
+  nameZh: string | null;
+  text: string | null;
+};
 type BanlistVector = { date: string; regulation: Record<string, unknown> };
 
 export function mergeCards(input: MergeCardsInput): MergeResult {
@@ -206,6 +216,7 @@ export function mergeCards(input: MergeCardsInput): MergeResult {
   // 2. 按英文名连接 MD 整包
   const appliedAliases = new Set<string>();
   const masterDuelByCard = new Map<CatalogCard, MasterDuelEntry[]>();
+  const textByCard = new Map<number, string>();
   const masterDuelNames = new Set<string>();
   for (const entry of masterDuel) {
     const key = normalizeCardName(entry.name);
@@ -246,6 +257,7 @@ export function mergeCards(input: MergeCardsInput): MergeResult {
   for (const [card, entries] of masterDuelByCard) {
     const primary = pickPrimaryEntry(entries);
     card.md = { rarity: primary.rarity, nameJa: primary.nameJa, nameZh: primary.nameZh };
+    if (primary.text !== null) textByCard.set(card.id, primary.text);
     if (entries.length > 1) {
       report.duplicateMasterDuelEntries.push({ cardId: card.id, titles: entries.map((entry) => entry.title).sort(compareStrings) });
     }
@@ -279,7 +291,14 @@ export function mergeCards(input: MergeCardsInput): MergeResult {
   report.stats.mdCardCount = masterDuelByCard.size;
   report.stats.extraCardCount = sorted.filter((card) => card.extra).length;
 
-  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, report };
+  // 4. 简中卡文：按卡号升序落键，产物顺序确定
+  const texts: Record<string, string> = {};
+  for (const card of sorted) {
+    const text = textByCard.get(card.id);
+    if (text !== undefined) texts[String(card.id)] = text;
+  }
+
+  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, texts, report };
 }
 
 /** 版本号：卡片库与禁限表的内容哈希；生成时间不参与，所以同样的输入总是得到同样的版本号 */
@@ -336,10 +355,12 @@ function parseMasterDuel(value: unknown, report: MergeReport): MasterDuelEntry[]
     const rarity = asName(record.rarity);
     const nameJa = asName(record.ja_name);
     const nameZh = asName(record.sc_name);
+    const text = asName(record.sc_text);
     if (rarity === null) countMissing(report, "master-duel.rarity");
     if (nameJa === null) countMissing(report, "master-duel.ja_name");
     if (nameZh === null) countMissing(report, "master-duel.sc_name");
-    entries.push({ title: asName(record.title) ?? name, name, rarity, nameJa, nameZh });
+    if (text === null) countMissing(report, "master-duel.sc_text");
+    entries.push({ title: asName(record.title) ?? name, name, rarity, nameJa, nameZh, text });
   });
   return entries;
 }

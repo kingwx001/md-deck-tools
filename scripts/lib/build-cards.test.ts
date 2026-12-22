@@ -25,8 +25,8 @@ const YGOPRODECK_FIXTURE = {
   ],
 };
 const MASTER_DUEL_FIXTURE = [
-  { title: "Blue-Eyes White Dragon (Master Duel)", en_name: "Blue-Eyes White Dragon", sc_name: "青眼白龙", rarity: "UR" },
-  { title: "Ghost (Master Duel)", en_name: "Ghost", sc_name: "幽灵", rarity: "N" },
+  { title: "Blue-Eyes White Dragon (Master Duel)", en_name: "Blue-Eyes White Dragon", sc_name: "青眼白龙", rarity: "UR", sc_text: "以高攻击力著称的传说之龙。" },
+  { title: "Ghost (Master Duel)", en_name: "Ghost", sc_name: "幽灵", rarity: "N", sc_text: "未匹配到卡片库的条目。" },
 ];
 const BANLIST_FIXTURE = { date: "2026-12-04", regulation: { 4007: 0, 22: 1, 9999: 2 } };
 
@@ -72,6 +72,7 @@ const noop = () => {};
 const artifactPaths = (publicDir: string) => ({
   cards: join(publicDir, CATALOG_PATHS.cards),
   banlist: join(publicDir, CATALOG_PATHS.banlist),
+  cardTexts: join(publicDir, CATALOG_PATHS.cardTexts),
   manifest: join(publicDir, CATALOG_PATHS.manifest),
 });
 
@@ -84,7 +85,7 @@ async function snapshot(publicDir: string) {
   return result;
 }
 
-test("写出 cards.json、banlist.json、manifest.json，并输出构建报告", async (context) => {
+test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并输出构建报告", async (context) => {
   await withWorkspace(context, async ({ publicDir, cacheDir, env }) => {
     const lines: string[] = [];
     const { manifest, files, report } = await buildCards({
@@ -131,10 +132,15 @@ test("写出 cards.json、banlist.json、manifest.json，并输出构建报告",
     // 版本号由落盘的内容算出
     assert.equal(computeCatalogVersion(cards, banlist), manifest.version);
 
+    // 卡文：连上的 MD 主条目带 sc_text；没连上（20000004）或歧义未连接（20000002/20000003）的卡不出现
+    const texts = JSON.parse(await readFile(artifactPaths(publicDir).cardTexts, "utf8")) as Record<string, string>;
+    assert.deepEqual(texts, { "89631139": "以高攻击力著称的传说之龙。" });
+
     // 报告列出未匹配、重名、没有对应卡号的禁限条目
     assert.ok(lines.includes(`卡片库 ${manifest.version}（生成于 2026-12-21T08:00:00.000Z）`), lines.join("\n"));
     assert.ok(lines.includes("  卡片 4 张：Master Duel 卡池 1 张，额外卡组 1 张"), lines.join("\n"));
     assert.ok(lines.includes("  禁限表 master-duel · 2026-12-04：2 条（禁止 1、限制 1、准限制 0）"), lines.join("\n"));
+    assert.ok(lines.includes("  卡牌文本 1 条：MD 卡池的简中效果文本"), lines.join("\n"));
     assert.ok(lines.includes("  未匹配的 MD 条目（1）"), lines.join("\n"));
     assert.ok(lines.includes("    Ghost (Master Duel)：卡片库里没有叫 Ghost 的卡"), lines.join("\n"));
     assert.ok(lines.includes("  英文名相同的记录（1）"), lines.join("\n"));
@@ -190,7 +196,7 @@ test("数据源取不到时构建失败并指出是哪个数据源，已有产�
       /yaml-yugi-limit-regulation master-duel：获取 http:\/\/192\.0\.2\.1\/banlist\.json 失败（HTTP 503）/,
     );
     assert.deepEqual(await snapshot(publicDir), before);
-    assert.deepEqual((await readdir(join(publicDir, "data"))).sort(), ["banlist.json", "cards.json", "manifest.json"]);
+    assert.deepEqual((await readdir(join(publicDir, "data"))).sort(), ["banlist.json", "card-texts.json", "cards.json", "manifest.json"]);
 
     // 两个数据源同时失败时两个原因都报出来
     const other = "http://192.0.2.2/master-duel-raw.json";
