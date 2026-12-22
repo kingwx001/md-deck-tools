@@ -39,7 +39,7 @@ export const strings = {
     entryRecognizeTitle: "卡组截图识别",
     entryRecognizeLead: "把游戏内卡组面板截图转成可编辑的卡组，识别全程在浏览器里完成。",
     entryDeckCodeTitle: "卡组码查询",
-    entryDeckCodeLead: "输入游戏内的卡组码，直接查看对应的卡组。",
+    entryDeckCodeLead: "输入游戏内的卡组码，直接查看对应的卡组。上线前可在编辑器导出 YDK，按导入指南带回游戏。",
     openEditor: "打开编辑器",
     openImport: "去导入",
     openRecognize: "去识别",
@@ -173,8 +173,39 @@ export const strings = {
     invalidLink: "链接无效",
     backHome: "返回首页",
     deckCodeComingSoon: "卡组码查询即将上线",
+    deckCodeNoGeneration:
+      "官方卡组码由 Konami 服务器托管，自动生成需要调用 Konami 的私有接口；为遵守官方条款，本站不提供生成。编辑好的卡组可以走官方渠道导入游戏，详见导入指南。",
+    viewImportGuide: "如何导入到游戏？",
     copyToEditor: "复制到编辑器",
     readOnly: "只读查看",
+  },
+
+  guide: {
+    title: "导入到游戏",
+    lead: "把本站导出的卡组带回 Master Duel：官方直通路线与常用社区工具。",
+    officialTitle: "官方直通路线（推荐）",
+    officialStep1Lead: "在本站编辑器导出 YDK：",
+    officialStep1Tail: "→「导入 / 导出」→「下载 YDK」（也可以「复制 YDK」拿到文本）。",
+    officialStep2Lead:
+      "打开 Konami 官方「Yu-Gi-Oh! Cards DB」并登录 Konami ID，进入 My Deck → Add a Deck 新建一个空卡组（",
+    officialStep2Tail: "）。",
+    officialStep3Lead: "在浏览器安装开源扩展 ",
+    officialStep3Tail: "，回到官方卡组页面把第一步的 YDK（或 ydke:// 链接）导入这份卡组。",
+    officialStep4: "在官方卡牌库保存卡组，等待 Konami ID 的数据同步。",
+    officialStep5:
+      "打开 Master Duel：My Deck →「+」→「复制自链接卡组表」即可导入。需要官方卡组码分享时，可在手机 App「Yu-Gi-Oh! Neuron」里对这份卡组生成分享码。",
+    communityTitle: "社区工具路线",
+    communityMdm: "Master Duel Meta（MDM）：卡组统计与构筑资料站，可导入 YDK 后继续分析配比。",
+    communityUntapped: "Untapped.gg：桌面伴侣 / 插件，支持把 YDK 单向导入游戏内卡组。",
+    communityApps: "决斗吧App 等国内社区应用：普遍支持 YDK 导入，以各应用的官方渠道说明为准（此处不附链接）。",
+    whyTitle: "为什么本站不代生成官方卡组码？",
+    whyPointer:
+      "官方卡组码本身不含卡表，只是一份保存在 Konami 服务器上的卡组记录；「自动生成」意味着向 Konami 的私有接口登记卡组。",
+    whyFragile:
+      "模拟私有接口有违反官方条款的风险，而且接口随版本更新随时会失效——同类服务已有先例：GetDeck 曾在 2026-12-10 因 Konami 更新接口版本导致卡组码生成故障，社区桥接插件 Yadaze（官网卡组 → YDK）也已停止维护。",
+    whyOutsource:
+      "因此本站只提供 YDK / YDKE 导出，把官方码的生成交还给官方渠道（游戏内同步与 Neuron App 分享码）。",
+    updatedLine: (date: string) => `最后更新：${date} · 具体操作以各工具官方文档为准。`,
   },
 
   recognize: {

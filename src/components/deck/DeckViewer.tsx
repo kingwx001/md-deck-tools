@@ -124,7 +124,19 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.nav.deckCode}</h1>
-        <MessageCard message={strings.share.deckCodeComingSoon} />
+        {/* 占位页诚实化：查询即将上线 + 说明不提供生成（deck-sharing MODIFIED），并给指南入口 */}
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-line bg-surface p-6">
+          <p role="status" className="text-base text-ink">
+            {strings.share.deckCodeComingSoon}
+          </p>
+          <p className="text-sm text-muted">{strings.share.deckCodeNoGeneration}</p>
+          <Link
+            href="/import-to-game"
+            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+          >
+            {strings.share.viewImportGuide}
+          </Link>
+        </div>
       </div>
     );
   }

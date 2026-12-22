@@ -6,6 +6,7 @@
 // 识别全程在浏览器内（Blob 不出网，3.5 有隐私断言）；失败按 RecognizeFailure 原因给对应文案。
 // 网格叠加用 deck.slots（含空槽虚线框）按百分比铺在截图上，与解码缩放无关。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   recognizeDeck,
@@ -261,6 +262,12 @@ export function RecognizeShell() {
               >
                 {strings.recognize.restart}
               </button>
+              <Link
+                href="/import-to-game"
+                className="text-sm text-accent underline-offset-2 transition-colors hover:underline"
+              >
+                {strings.share.viewImportGuide}
+              </Link>
             </div>
           </div>
           {catalogState.status === "loading" ? (

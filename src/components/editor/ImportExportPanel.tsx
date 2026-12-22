@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { copyTextToClipboard } from "../../lib/clipboard.ts";
 import {
@@ -221,6 +222,12 @@ export function ImportExportPanel({
               >
                 {strings.codec.copyYdk}
               </button>
+              <Link
+                href="/import-to-game"
+                className="text-sm text-accent underline-offset-2 transition-colors hover:underline"
+              >
+                {strings.share.viewImportGuide}
+              </Link>
             </div>
           </div>
 
