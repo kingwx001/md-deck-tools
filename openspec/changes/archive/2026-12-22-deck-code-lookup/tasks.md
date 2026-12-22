@@ -20,5 +20,5 @@
 ## 4. 质量门与上线
 
 - [x] 4.1 全量验证：`pnpm test`（node --test 全绿）+ `pnpm lint`（0 问题）+ `pnpm build`（成功）（验证：三条命令输出）
-- [ ] 4.2 提交并推送（沿用既有授权），OpenSpec 归档变更（验证：`git log` 含变更提交，归档目录就位）
-- [ ] 4.3 docker 重建（`docker compose build app && docker compose up -d app`）后验收：容器 healthy、`/deck-code` 200、`/api/deck-code?code=7mk9ygn` 返回 200 与三区 JSON、`/deck?code=7mk9ygn` 200（验证：curl 输出）
+- [x] 4.2 提交并推送（沿用既有授权），OpenSpec 归档变更（验证：`git log` 含变更提交，归档目录就位）
+- [x] 4.3 docker 重建（`docker compose build app && docker compose up -d app`）后验收：容器 healthy、`/deck-code` 200、`/api/deck-code?code=7mk9ygn` 返回 200 与三区 JSON、`/deck?code=7mk9ygn` 200（验证：curl 输出）
