@@ -51,7 +51,6 @@ function useCardTexts(): [TextState, () => void] {
   const [state, setState] = useState<TextState>({ status: "loading" });
   const load = useCallback(() => {
     let cancelled = false;
-    setState({ status: "loading" });
     loadCardTexts().then(
       (texts) => {
         if (!cancelled) setState({ status: "ready", texts });
@@ -64,8 +63,13 @@ function useCardTexts(): [TextState, () => void] {
       cancelled = true;
     };
   }, []);
+  const retry = useCallback(() => {
+    setState({ status: "loading" });
+    load();
+  }, [load]);
+  // 挂载时初始态已是 loading，直接请求；同步置 loading 只发生在重试按钮（事件处理器）
   useEffect(() => load(), [load]);
-  return [state, load];
+  return [state, retry];
 }
 
 export function CardDetail({
