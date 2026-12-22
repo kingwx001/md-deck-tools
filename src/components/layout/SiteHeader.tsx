@@ -7,6 +7,7 @@ import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 const navItems = [
   { href: "/", label: strings.nav.home },
   { href: "/editor", label: strings.nav.editor },
+  { href: "/recognize", label: strings.nav.recognize },
 ];
 
 export function SiteHeader() {
