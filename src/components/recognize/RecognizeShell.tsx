@@ -2,7 +2,8 @@
 /* eslint-disable @next/next/no-img-element -- 预览的是用户本地截图的 blob: URL，next/image 的优化加载器不适用 */
 
 // 截图识别壳：输入区（粘贴 / 拖放 / 文件选择）→ recognizeDeck → 网格叠加预览 + 分档摘要
-// → 结果确认表（候选点选 / 搜索替换，聚合语义在 lib/recognize/confirm.ts）→ 导入编辑器。
+// → 结果确认（左原图右确认表的对照布局，两侧面板超视口时各自滚动）
+//   （候选点选 / 搜索替换，聚合语义在 lib/recognize/confirm.ts）→ 导入编辑器。
 // 识别全程在浏览器内（Blob 不出网，3.5 有隐私断言）；失败按 RecognizeFailure 原因给对应文案。
 // 网格叠加用 deck.slots（含空槽虚线框）按百分比铺在截图上，与解码缩放无关。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -142,8 +143,9 @@ export function RecognizeShell() {
   }, [run]);
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
-      <header>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
+      {/* 识别完成前页面保持窄栏；对照布局只在完成阶段铺满两栏 */}
+      <header className="mx-auto w-full max-w-3xl">
         <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.recognize.title}</h1>
         <p className="mt-2 text-sm leading-6 text-muted">{strings.recognize.lead}</p>
       </header>
@@ -162,7 +164,7 @@ export function RecognizeShell() {
           else setPhase({ kind: "error", text: strings.recognize.errorNonImage });
         }}
         className={
-          "rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors " +
+          "mx-auto w-full max-w-3xl rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors " +
           (dragging ? "border-accent bg-accent-soft" : "border-line bg-surface")
         }
       >
@@ -189,7 +191,10 @@ export function RecognizeShell() {
       </div>
 
       {phase.kind === "working" ? (
-        <section aria-label={strings.recognize.title} className="rounded-2xl border border-line bg-surface px-4 py-6">
+        <section
+          aria-label={strings.recognize.title}
+          className="mx-auto w-full max-w-3xl rounded-2xl border border-line bg-surface px-4 py-6"
+        >
           <p role="status" className="text-center text-sm text-muted">
             {phase.total === 0
               ? strings.recognize.detecting
@@ -212,7 +217,7 @@ export function RecognizeShell() {
       {phase.kind === "error" ? (
         <section
           role="alert"
-          className="rounded-2xl border border-line bg-surface px-4 py-6 text-center"
+          className="mx-auto w-full max-w-3xl rounded-2xl border border-line bg-surface px-4 py-6 text-center"
         >
           <p className="text-sm font-semibold text-ink">{strings.recognize.errorTitle}</p>
           <p className="mt-2 text-sm leading-6 text-muted">{phase.text}</p>
@@ -270,49 +275,57 @@ export function RecognizeShell() {
               </Link>
             </div>
           </div>
-          {catalogState.status === "loading" ? (
-            <p
-              role="status"
-              className="rounded-2xl border border-line bg-surface px-4 py-8 text-center text-sm text-muted"
-            >
-              {strings.catalog.loading}
-            </p>
-          ) : catalogState.status === "error" ? (
-            <div className="rounded-2xl border border-line bg-surface px-4 py-8 text-center">
-              <p className="text-sm text-muted">{strings.catalog.loadFailed}</p>
-              <button
-                type="button"
-                onClick={retryCatalog}
-                className="mt-3 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
-              >
-                {strings.common.retry}
-              </button>
+          {/* 左图右表对照：左栏原图（超高时面板内滚动），右栏确认结果独立滚动，逐格核对用 */}
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+            <figure className="overflow-y-auto rounded-2xl border border-line bg-surface lg:max-h-[calc(100vh-2rem)]">
+              {/* 内层 relative 让叠加框按图片完整尺寸定位：外层是滚动容器时 inset-0 只锚定可视区 */}
+              <div className="relative">
+                {/* alt 用中性描述：识别成功前页面不知道截图内容 */}
+                <img src={previewUrl} alt={strings.recognize.previewAlt} className="block w-full" />
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+                  {deck.slots.map((slot) => (
+                    <div
+                      key={`${slot.zone}-${slot.row}-${slot.column}`}
+                      className={
+                        "absolute rounded-[3px] border " +
+                        (slot.empty ? "border-dashed border-muted/70" : "border-accent")
+                      }
+                      style={{
+                        left: `${(slot.rect.x / deck.width) * 100}%`,
+                        top: `${(slot.rect.y / deck.height) * 100}%`,
+                        width: `${(slot.rect.width / deck.width) * 100}%`,
+                        height: `${(slot.rect.height / deck.height) * 100}%`,
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <figcaption className="sr-only">{strings.recognize.doneTitle}</figcaption>
+            </figure>
+            <div className="flex flex-col gap-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1">
+              {catalogState.status === "loading" ? (
+                <p
+                  role="status"
+                  className="rounded-2xl border border-line bg-surface px-4 py-8 text-center text-sm text-muted"
+                >
+                  {strings.catalog.loading}
+                </p>
+              ) : catalogState.status === "error" ? (
+                <div className="rounded-2xl border border-line bg-surface px-4 py-8 text-center">
+                  <p className="text-sm text-muted">{strings.catalog.loadFailed}</p>
+                  <button
+                    type="button"
+                    onClick={retryCatalog}
+                    className="mt-3 rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
+                  >
+                    {strings.common.retry}
+                  </button>
+                </div>
+              ) : (
+                <ConfirmTable table={confirm} catalog={catalogState.catalog} onPick={pick} />
+              )}
             </div>
-          ) : (
-            <ConfirmTable table={confirm} catalog={catalogState.catalog} onPick={pick} />
-          )}
-          <figure className="relative overflow-hidden rounded-2xl border border-line bg-surface">
-            {/* alt 用中性描述：识别成功前页面不知道截图内容 */}
-            <img src={previewUrl} alt={strings.recognize.previewAlt} className="block w-full" />
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-              {deck.slots.map((slot) => (
-                <div
-                  key={`${slot.zone}-${slot.row}-${slot.column}`}
-                  className={
-                    "absolute rounded-[3px] border " +
-                    (slot.empty ? "border-dashed border-muted/70" : "border-accent")
-                  }
-                  style={{
-                    left: `${(slot.rect.x / deck.width) * 100}%`,
-                    top: `${(slot.rect.y / deck.height) * 100}%`,
-                    width: `${(slot.rect.width / deck.width) * 100}%`,
-                    height: `${(slot.rect.height / deck.height) * 100}%`,
-                  }}
-                />
-              ))}
-            </div>
-            <figcaption className="sr-only">{strings.recognize.doneTitle}</figcaption>
-          </figure>
+          </div>
         </section>
       ) : null}
     </div>
