@@ -275,9 +275,10 @@ export function RecognizeShell() {
               </Link>
             </div>
           </div>
-          {/* 左图右表对照：左栏原图（超高时面板内滚动），右栏确认结果独立滚动，逐格核对用 */}
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-            <figure className="overflow-y-auto rounded-2xl border border-line bg-surface lg:max-h-[calc(100vh-2rem)]">
+          {/* 左图右表对照：左栏原图（超高时面板内滚动），右栏确认结果独立滚动，逐格核对用。
+              断点取 sm：对比场景常在半屏窗口（600–1000px）使用，等不到 lg */}
+          <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
+            <figure className="overflow-y-auto rounded-2xl border border-line bg-surface sm:max-h-[calc(100vh-2rem)]">
               {/* 内层 relative 让叠加框按图片完整尺寸定位：外层是滚动容器时 inset-0 只锚定可视区 */}
               <div className="relative">
                 {/* alt 用中性描述：识别成功前页面不知道截图内容 */}
@@ -302,7 +303,7 @@ export function RecognizeShell() {
               </div>
               <figcaption className="sr-only">{strings.recognize.doneTitle}</figcaption>
             </figure>
-            <div className="flex flex-col gap-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1">
+            <div className="flex flex-col gap-4 sm:max-h-[calc(100vh-2rem)] sm:overflow-y-auto sm:pr-1">
               {catalogState.status === "loading" ? (
                 <p
                   role="status"
