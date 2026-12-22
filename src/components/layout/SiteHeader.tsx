@@ -8,6 +8,7 @@ const navItems = [
   { href: "/", label: strings.nav.home },
   { href: "/editor", label: strings.nav.editor },
   { href: "/recognize", label: strings.nav.recognize },
+  { href: "/deck-code", label: strings.nav.deckCode },
 ];
 
 export function SiteHeader() {

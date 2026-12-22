@@ -39,10 +39,11 @@ export const strings = {
     entryRecognizeTitle: "卡组截图识别",
     entryRecognizeLead: "把游戏内卡组面板截图转成可编辑的卡组，识别全程在浏览器里完成。",
     entryDeckCodeTitle: "卡组码查询",
-    entryDeckCodeLead: "输入游戏内的卡组码，直接查看对应的卡组。上线前可在编辑器导出 YDK，按导入指南带回游戏。",
+    entryDeckCodeLead: "输入游戏内的官方卡组码，直接查看对应的卡组；结果可复制到编辑器继续编辑，或导出 YDK 带回游戏。",
     openEditor: "打开编辑器",
     openImport: "去导入",
     openRecognize: "去识别",
+    openDeckCode: "去查询",
     catalogReady: (total: number, md: number) => `卡片库就绪：共 ${total} 张卡，其中 MD 卡池 ${md} 张。`,
   },
 
@@ -172,12 +173,26 @@ export const strings = {
     loadFailed: "分享读取失败",
     invalidLink: "链接无效",
     backHome: "返回首页",
-    deckCodeComingSoon: "卡组码查询即将上线",
-    deckCodeNoGeneration:
-      "官方卡组码由 Konami 服务器托管，自动生成需要调用 Konami 的私有接口；为遵守官方条款，本站不提供生成。编辑好的卡组可以走官方渠道导入游戏，详见导入指南。",
     viewImportGuide: "如何导入到游戏？",
     copyToEditor: "复制到编辑器",
     readOnly: "只读查看",
+  },
+
+  deckCode: {
+    lead: "输入官方卡组码，查看对应的卡组内容。支持直接粘贴码、本站查看链接或官方库搜索链接。",
+    inputLabel: "官方卡组码",
+    inputPlaceholder: "例如 7mk9ygn，或直接粘贴链接",
+    submit: "查询",
+    invalidInput: "不是有效的卡组码",
+    loading: "正在查询官方库…",
+    notFound: "官方库查无此码",
+    upstream: "官方卡牌库暂时无法访问，请稍后再试",
+    rateLimited: "查询过于频繁，请稍后再试",
+    openOfficialSearch: "到官方卡牌库查看此码",
+    toLookupPage: "去卡组码查询页",
+    sourceNote: "数据来源：Konami 官方卡牌库（查询结果缓存在本站服务器，非实时）",
+    noGeneration:
+      "官方卡组码由 Konami 服务器托管，自动生成需要调用 Konami 的私有接口；为遵守官方条款，本站不提供生成。编辑好的卡组可以走官方渠道导入游戏，详见导入指南。",
   },
 
   guide: {

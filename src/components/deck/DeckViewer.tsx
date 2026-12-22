@@ -1,20 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useCatalog } from "../../hooks/use-catalog.ts";
-import { useDecks } from "../../hooks/use-decks.ts";
-import { copyTextToClipboard } from "../../lib/clipboard.ts";
-import { stringifyYdke } from "../../lib/codec/ydke.ts";
-import { downloadYdk } from "../../lib/download.ts";
+import { deckFromLookup } from "../../lib/deck-code/api-client.ts";
 import type { Deck } from "../../lib/deck/types.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 import { fetchDeckShare } from "../../lib/share/api-client.ts";
 import { resolveDeckView } from "../../lib/share/view-params.ts";
-import { CopyFeedback } from "../share/CopyFeedback.tsx";
-import { DeckValidationPanel } from "./DeckValidationPanel.tsx";
-import { DeckZonesGrid } from "./DeckZonesGrid.tsx";
+import { DeckCodeDirectView } from "../deck-code/DeckCodeDirectView.tsx";
+import { DeckReadOnlyView } from "./DeckReadOnlyView.tsx";
 
 export interface DeckViewerParams {
   s?: string;
@@ -29,18 +24,16 @@ type RemoteState =
   | { status: "not-found" }
   | { status: "failed" };
 
-function toDeck(input: { name: string; main: readonly number[]; extra: readonly number[]; side: readonly number[] }): Deck {
-  return {
-    id: "readonly-view",
-    name: input.name || strings.deck.defaultName,
-    main: [...input.main],
-    extra: [...input.extra],
-    side: [...input.side],
-    updatedAt: 0,
-  };
-}
-
-function MessageCard({ message, retry, backHome = true }: { message: string; retry?: () => void; backHome?: boolean }) {
+/** 消息卡：正文 + 可选重试 + 可选返回首页；查看页与卡组码直达查看的错误分支共用 */
+export function MessageCard({
+  message,
+  retry,
+  backHome = true,
+}: {
+  message: string;
+  retry?: () => void;
+  backHome?: boolean;
+}) {
   return (
     <div className="flex flex-col items-start gap-4 rounded-2xl border border-line bg-surface p-6">
       <p role="status" className="text-base text-ink">
@@ -69,15 +62,11 @@ function MessageCard({ message, retry, backHome = true }: { message: string; ret
   );
 }
 
-/** /deck 只读查看页：按 s > d > code 解析来源；仅提供复制到编辑器、复制 YDKE、下载 YDK */
+/** /deck 只读查看页：按 s > d > code 解析来源；code 分支走官方卡组码自动查询直达查看 */
 export function DeckViewer({ params }: { params: DeckViewerParams }) {
-  const router = useRouter();
-  const { store } = useDecks();
   const { state: catalogState, retry: retryCatalog } = useCatalog();
   const [attempt, setAttempt] = useState(0);
   const [remote, setRemote] = useState<{ key: string; state: RemoteState } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [manualCopy, setManualCopy] = useState<string | null>(null);
 
   const view = useMemo(() => {
     const search = new URLSearchParams();
@@ -96,7 +85,7 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
     void fetchDeckShare(remoteId).then((result) => {
       if (!active) return;
       if (result.ok) {
-        setRemote({ key: requestKey, state: { status: "ready", deck: toDeck(result.share) } });
+        setRemote({ key: requestKey, state: { status: "ready", deck: deckFromLookup(result.share) } });
       } else {
         setRemote({
           key: requestKey,
@@ -115,30 +104,13 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
   );
 
   const deck: Deck | null = useMemo(() => {
-    if (view.kind === "embedded") return toDeck(view);
+    if (view.kind === "embedded") return deckFromLookup(view);
     if (view.kind === "remote" && remoteState.status === "ready") return remoteState.deck;
     return null;
   }, [view, remoteState]);
 
   if (view.kind === "code") {
-    return (
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
-        <h1 className="text-2xl font-bold tracking-tight text-ink">{strings.nav.deckCode}</h1>
-        {/* 占位页诚实化：查询即将上线 + 说明不提供生成（deck-sharing MODIFIED），并给指南入口 */}
-        <div className="flex flex-col items-start gap-3 rounded-2xl border border-line bg-surface p-6">
-          <p role="status" className="text-base text-ink">
-            {strings.share.deckCodeComingSoon}
-          </p>
-          <p className="text-sm text-muted">{strings.share.deckCodeNoGeneration}</p>
-          <Link
-            href="/import-to-game"
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
-          >
-            {strings.share.viewImportGuide}
-          </Link>
-        </div>
-      </div>
-    );
+    return <DeckCodeDirectView code={view.code} />;
   }
   if (view.kind === "invalid") {
     return (
@@ -190,61 +162,9 @@ export function DeckViewer({ params }: { params: DeckViewerParams }) {
   }
   if (deck === null) return null;
 
-  const catalog = catalogState.catalog;
-  const copyToEditor = (): void => {
-    store.importDeck({ main: deck.main, extra: deck.extra, side: deck.side }, deck.name);
-    router.push("/editor");
-  };
-  const copyYdke = (): void => {
-    setNotice(null);
-    void copyTextToClipboard(stringifyYdke(deck)).then((ok) => {
-      if (ok) {
-        setManualCopy(null);
-        setNotice(strings.common.copied);
-      } else {
-        setNotice(null);
-        setManualCopy(stringifyYdke(deck));
-      }
-    });
-  };
-
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="truncate text-2xl font-bold tracking-tight text-ink">{deck.name}</h1>
-          <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs font-medium text-muted">
-            {strings.share.readOnly}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={copyToEditor}
-            className="rounded-lg border border-accent bg-accent px-3 py-1.5 text-sm font-medium text-white outline-accent transition-colors"
-          >
-            {strings.share.copyToEditor}
-          </button>
-          <button
-            type="button"
-            onClick={copyYdke}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
-          >
-            {strings.codec.copyYdke}
-          </button>
-          <button
-            type="button"
-            onClick={() => downloadYdk(deck)}
-            className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-accent outline-accent transition-colors hover:border-accent"
-          >
-            {strings.codec.downloadYdk}
-          </button>
-        </div>
-      </div>
-
-      <CopyFeedback notice={notice} manualCopy={manualCopy} onClose={() => setManualCopy(null)} />
-      <DeckValidationPanel deck={deck} catalog={catalog} />
-      <DeckZonesGrid deck={deck} cardsById={catalog.cardsById} />
+      <DeckReadOnlyView deck={deck} catalog={catalogState.catalog} />
     </div>
   );
 }

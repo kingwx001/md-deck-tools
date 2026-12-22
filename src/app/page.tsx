@@ -34,6 +34,8 @@ const entries: Entry[] = [
   {
     title: strings.home.entryDeckCodeTitle,
     lead: strings.home.entryDeckCodeLead,
+    href: "/deck-code",
+    action: strings.home.openDeckCode,
   },
 ];
 

@@ -1,6 +1,7 @@
 // 底层编解码：uint32 卡号序列 ↔ 小端字节 ↔ base64 文本。
-// 官方卡组码与 YDKE 链接共用这套；YDKE 在流传中常被 URL 编码器改写字母表（+/ → -_）
-// 或截掉填充，所以解码是「宽松」的：两种字母表、有无填充都接受。
+// 注意：官方卡组码是 Konami 服务端上的卡组记录指针，本身不含卡表；它与 YDKE
+// 链接共用的只是这里的 u32 / base64 原语。YDKE 在流传中常被 URL 编码器改写
+// 字母表（+/ → -_）或截掉填充，所以解码是「宽松」的：两种字母表、有无填充都接受。
 // 不用 atob / Buffer：这段代码在浏览器与 Node 测试里同时运行，只用两端都有的 API。
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
