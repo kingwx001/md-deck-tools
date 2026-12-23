@@ -7,6 +7,10 @@
 // 溢出保护按面板容量（主 60 / 额外 15，一格一张复制体）而不是卡组校验的主 40–45 规则——
 // 校验规则管「这副卡组能不能用」，截图里真实存在 60 张主区的合法截图（样本就是）。
 // 两种已知布局最多 75 格，非空格 > 100 只可能是检测失败：独立于检测器的自带防护再拦一道。
+//
+// 格框检测有两个引擎（engine）：projection = 投影法，纯本地、零上传，缺省；
+// yolo = 上传截图到本站 /api/recognize/yolo 由模型检格框，浏览器只做聚行分区（yolo-grid）。
+// 两个引擎产出同构的 GridDetection，之后的容量校验、逐格遮蔽与 pHash 匹配完全共用。
 
 import {
   createProjectionGridDetector,
@@ -19,11 +23,19 @@ import {
 import type { LayoutId, PixelRect, ZoneId } from "./layout.ts";
 import { loadMatchIndex, matchCell, type MatchIndex, type MatchResult } from "./match.ts";
 import { cleanCell } from "./overlay.ts";
+import { fetchYoloBoxes, type YoloClientResult } from "./yolo-client.ts";
+import { gridFromYoloBoxes } from "./yolo-grid.ts";
 
 /** 解码产物：RGBA 像素，形状与 ImageData 一致（测试桩按这个形状造数据） */
 export type DecodedImage = { data: Uint8ClampedArray; width: number; height: number };
 
 export type DecodeImage = (blob: Blob) => Promise<DecodedImage>;
+
+/** 格框检测引擎：projection = 投影法（缺省，纯本地）；yolo = 服务端模型（截图会上传） */
+export type RecognizeEngine = "projection" | "yolo";
+
+/** yolo 引擎的检框数据源：缺省 fetchYoloBoxes；Node 测试注入桩，不碰网络 */
+export type YoloBoxSource = (blob: Blob) => Promise<YoloClientResult>;
 
 /** 面板容量上限（Master Duel：主 60、额外 15） */
 const ZONE_CAPACITY: Record<ZoneId, number> = { main: 60, extra: 15 };
@@ -37,7 +49,9 @@ export type RecognizeFailure =
   | GridErrorReason
   | "decode-failed"
   | "too-many-cells"
-  | "zone-count-invalid";
+  | "zone-count-invalid"
+  /** yolo 引擎：检框服务不可达、报错或响应不合法（可回退投影法） */
+  | "yolo-unavailable";
 
 export class RecognizeError extends Error {
   reason: RecognizeFailure;
@@ -88,12 +102,16 @@ export type RecognizedDeck = {
 
 export type RecognizeOptions = {
   blob: Blob;
+  /** 格框检测引擎，缺省 projection */
+  engine?: RecognizeEngine;
   /** 缺省 loadMatchIndex()；测试传 compileIndex 产物或其 Promise */
   index?: MatchIndex | Promise<MatchIndex>;
   /** 缺省 createImageBitmap + OffscreenCanvas 路径；Node 测试注入桩 */
   decode?: DecodeImage;
-  /** 缺省投影网格检测器 */
+  /** projection 引擎的网格检测器，缺省投影网格检测器 */
   detector?: GridDetector;
+  /** yolo 引擎的检框数据源，缺省 fetchYoloBoxes；Node 测试注入桩 */
+  yolo?: YoloBoxSource;
   /** 每处理完一个非空格回调一次：(done, total)，done 从 1 起单调递增 */
   onProgress?: (done: number, total: number) => void;
 };
@@ -137,6 +155,33 @@ function causeText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/**
+ * yolo 引擎：上传原截图拿检出框，换算到解码图坐标系（解码可能按长边缩过）后聚行分区。
+ * 框坐标以服务端看到的原图像素为准，这里按宽高各自的缩放比映射。
+ */
+async function detectWithYolo(blob: Blob, image: DecodedImage, source: YoloBoxSource): Promise<GridDetection> {
+  let result: YoloClientResult;
+  try {
+    result = await source(blob);
+  } catch (cause) {
+    throw new RecognizeError("yolo-unavailable", `YOLO 格框检测服务调用失败：${causeText(cause)}`);
+  }
+  if (!result.ok || !Number.isFinite(result.width) || !Number.isFinite(result.height) || result.width < 1 || result.height < 1) {
+    throw new RecognizeError("yolo-unavailable", "YOLO 格框检测服务不可用");
+  }
+  const scaleX = image.width / result.width;
+  const scaleY = image.height / result.height;
+  return gridFromYoloBoxes(
+    result.boxes.map((box) => ({
+      ...box,
+      x: box.x * scaleX,
+      y: box.y * scaleY,
+      width: box.width * scaleX,
+      height: box.height * scaleY,
+    })),
+  );
+}
+
 /** 确认档按区聚合同卡份数（首次出现顺序）；候选 / 未识别不进 counts */
 function aggregateConfirmed(cells: RecognizedCell[]): Pick<RecognizedDeck, "counts" | "totals"> {
   const buckets: Record<ZoneId, Map<number, number>> = { main: new Map(), extra: new Map() };
@@ -164,14 +209,16 @@ export async function recognizeDeck(options: RecognizeOptions): Promise<Recogniz
   }
 
   // 检测用感知灰度（rgbaToGray709，与标定基准 sharp grayscale 等价）；phash 内部另用 Rec.601，两套不混
-  const gray = rgbaToGray709(image.data, image.width, image.height);
   let detection: GridDetection;
   try {
-    detection = (options.detector ?? createProjectionGridDetector()).detect({
-      gray,
-      width: image.width,
-      height: image.height,
-    });
+    detection =
+      (options.engine ?? "projection") === "yolo"
+        ? await detectWithYolo(options.blob, image, options.yolo ?? fetchYoloBoxes)
+        : (options.detector ?? createProjectionGridDetector()).detect({
+            gray: rgbaToGray709(image.data, image.width, image.height),
+            width: image.width,
+            height: image.height,
+          });
   } catch (cause) {
     if (cause instanceof GridDetectError) throw new RecognizeError(cause.reason, cause.message);
     throw cause;
@@ -239,4 +286,22 @@ export async function recognizeDeck(options: RecognizeOptions): Promise<Recogniz
     })),
     ...aggregateConfirmed(cells),
   };
+}
+
+/**
+ * 带失败回退的识别入口（识别页用）：yolo 引擎在检框阶段失败（服务不可用、零检出、格数非法……）
+ * 时自动改用投影法重试一次，fallback 标注实际生效的引擎（null = 没回退）。
+ * 解码失败与引擎无关，不回退；投影法自己的失败原样抛出。
+ */
+export async function recognizeDeckWithFallback(
+  options: RecognizeOptions & { engine: RecognizeEngine },
+): Promise<{ deck: RecognizedDeck; fallback: "projection" | null }> {
+  try {
+    return { deck: await recognizeDeck(options), fallback: null };
+  } catch (error) {
+    if (options.engine !== "yolo" || !(error instanceof RecognizeError) || error.reason === "decode-failed") {
+      throw error;
+    }
+    return { deck: await recognizeDeck({ ...options, engine: "projection" }), fallback: "projection" };
+  }
 }

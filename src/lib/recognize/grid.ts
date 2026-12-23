@@ -1,5 +1,6 @@
 // 网格检测：从灰度图里定位卡组面板的格位。规则实现 = 投影找暗色分隔 + 等间距校正 + 空格剔除。
-// GridDetector 接口收敛实现，换成模型识别时只换 createProjectionGridDetector 这一个工厂。
+// GridDetector 接口收敛投影法实现（pipeline 的 projection 引擎）；模型检格框是另一条路
+// （pipeline 的 yolo 引擎 → yolo-grid），同样产出 GridDetection，不走这个接口。
 //
 // 策略（对照 layout.ts 的标定结论 + 真实样本探针教训）：
 //   1. 行投影（每行平均亮度）找「卡行亮带」——亮带之间是暗色分隔；
@@ -112,7 +113,7 @@ export class GridDetectError extends Error {
 }
 
 export interface GridDetector {
-  /** 对截图灰度做网格检测；无法按已知布局分割时抛 GridDetectError */
+  /** 对截图灰度做网格检测；无法按已知布局分割时抛 GridDetectError（同步，只看灰度图） */
   detect(image: GrayImage): GridDetection;
 }
 

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // 训练缓存（Python venv、数据集、权重）：不是源码，venv 里还有第三方 .js
+    "scripts/.cache/**",
   ]),
 ]);
 

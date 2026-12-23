@@ -10,8 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  recognizeDeck,
+  recognizeDeckWithFallback,
   RecognizeError,
+  type RecognizeEngine,
   type RecognizedDeck,
   type RecognizeFailure,
 } from "../../lib/recognize/pipeline.ts";
@@ -51,6 +52,8 @@ function failureText(reason: RecognizeFailure): string {
     case "too-many-cells":
     case "zone-count-invalid":
       return strings.recognize.errorPanel;
+    case "yolo-unavailable":
+      return strings.recognize.errorYoloUnavailable;
   }
   return strings.recognize.errorGeneric;
 }
@@ -60,6 +63,9 @@ export function RecognizeShell() {
   const [deck, setDeck] = useState<RecognizedDeck | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // 引擎在识别开始时锁定；YOLO 失败自动回退投影时展示 fallbackNote（投影是默认，不回退不提示）
+  const [engine, setEngine] = useState<RecognizeEngine>("projection");
+  const [fellBack, setFellBack] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
   // 卡片库给确认表提供卡名与替换搜索；用户决定按 deck.cells 下标记录，喂新截图时清空
@@ -105,13 +111,14 @@ export function RecognizeShell() {
     router.push("/editor");
   }, [confirm, store, router]);
 
-  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定、详情面板与预览）
+  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定、详情面板、预览与回退提示）
   const restart = useCallback(() => {
     revokePreview();
     setPreviewUrl(null);
     setDeck(null);
     setOverrides(new Map());
     setSelected(null);
+    setFellBack(false);
     setPhase({ kind: "idle" });
   }, [revokePreview]);
 
@@ -126,16 +133,20 @@ export function RecognizeShell() {
       setDeck(null);
       setOverrides(new Map());
       setSelected(null);
+      setFellBack(false);
       setPhase({ kind: "working", done: 0, total: 0 });
       try {
-        const result = await recognizeDeck({
+        // YOLO 失败自动回退投影（decode 失败不回退——换引擎也一样解不开）
+        const { deck: recognized, fallback } = await recognizeDeckWithFallback({
           blob,
+          engine,
           onProgress: (done, total) => setPhase({ kind: "working", done, total }),
         });
+        setFellBack(fallback !== null);
         const url = URL.createObjectURL(blob);
         previewUrlRef.current = url;
         setPreviewUrl(url);
-        setDeck(result);
+        setDeck(recognized);
         setPhase({ kind: "done" });
       } catch (cause) {
         revokePreview();
@@ -144,7 +155,7 @@ export function RecognizeShell() {
         setPhase({ kind: "error", text });
       }
     },
-    [revokePreview],
+    [engine, revokePreview],
   );
 
   // 粘贴：只在剪贴板里真有图片时拦截，纯文本粘贴不干扰
@@ -194,7 +205,39 @@ export function RecognizeShell() {
         >
           {strings.recognize.inputLabel}
         </button>
-        <p className="mt-3 text-xs text-muted">{strings.recognize.privacyNote}</p>
+        {/* 引擎单选：投影默认（隐私最好）；识别进行中锁定，避免中途换引擎造成状态歧义 */}
+        <fieldset className="mx-auto mt-5 grid w-full max-w-md gap-2 sm:grid-cols-2" disabled={phase.kind === "working"}>
+          <legend className="sr-only">{strings.recognize.engineLabel}</legend>
+          {(
+            [
+              ["projection", strings.recognize.engineProjection, strings.recognize.engineProjectionHint],
+              ["yolo", strings.recognize.engineYolo, strings.recognize.engineYoloHint],
+            ] as const
+          ).map(([value, label, hint]) => (
+            <label
+              key={value}
+              className={
+                "flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-left transition-colors " +
+                (engine === value ? "border-accent bg-accent-soft" : "border-line bg-surface hover:border-accent")
+              }
+            >
+              <input
+                type="radio"
+                name="recognize-engine"
+                checked={engine === value}
+                onChange={() => setEngine(value)}
+                className="mt-0.5 accent-accent"
+              />
+              <span>
+                <span className="block text-sm font-medium text-ink">{label}</span>
+                <span className="block text-xs text-muted">{hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        <p className="mt-3 text-xs text-muted">
+          {engine === "projection" ? strings.recognize.privacyNote : strings.recognize.privacyNoteYolo}
+        </p>
         <input
           ref={fileInput}
           type="file"
@@ -270,6 +313,7 @@ export function RecognizeShell() {
                 {strings.common.cardsCount(confirm.totals.extra)}
               </span>
             </p>
+            {fellBack ? <p className="mt-1 text-sm text-muted">{strings.recognize.fallbackNote}</p> : null}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"

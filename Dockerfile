@@ -2,7 +2,8 @@
 
 # 基础镜像与 npm 源均可在构建时替换：
 #   docker compose build --build-arg NODE_IMAGE=node:24-alpine --build-arg NPM_REGISTRY=https://registry.npmmirror.com app
-ARG NODE_IMAGE=node:24-alpine
+# 默认用 Debian slim 而非 alpine：onnxruntime-node（YOLO 服务端推理）只发布 glibc 二进制，musl 加载不了。
+ARG NODE_IMAGE=node:24-slim
 ARG NPM_REGISTRY=https://registry.npmjs.org
 
 FROM ${NODE_IMAGE} AS base
@@ -35,11 +36,14 @@ ENV HOSTNAME=0.0.0.0
 RUN addgroup --system --gid 1001 nodejs \
     && adduser --system --uid 1001 nextjs
 
-# 运行阶段只保留 standalone 产物、静态资源、public 与启动迁移 SQL
+# 运行阶段只保留 standalone 产物、静态资源、public、模型与启动迁移 SQL
 COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=build --chown=nextjs:nodejs /app/public ./public
+COPY --from=build --chown=nextjs:nodejs /app/models ./models
 COPY --from=build --chown=nextjs:nodejs /app/db/migrations ./db/migrations
+# onnxruntime 的 linux 原生库在运行期 dlopen，standalone 追踪覆盖不到，单独补齐 linux/x64 一份
+COPY --from=deps --chown=nextjs:nodejs /app/node_modules/onnxruntime-node/bin/napi-v6/linux/x64 ./node_modules/onnxruntime-node/bin/napi-v6/linux/x64
 
 USER nextjs
 EXPOSE 3000

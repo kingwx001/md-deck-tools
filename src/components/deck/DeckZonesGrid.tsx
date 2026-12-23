@@ -71,7 +71,6 @@ export function DeckZonesGrid({
                         ) : null}
                       </div>
                       <span className={card ? "truncate text-xs text-ink" : "break-all text-xs text-ink"}>{name}</span>
-                      <span className={card ? "truncate text-xs text-ink" : "break-all text-xs text-ink"}>{name}</span>
                       {notInMd ? (
                         <span className="self-start rounded bg-sunken px-1 py-0.5 text-[10px] leading-tight text-muted">
                           {card ? strings.catalog.notInMd : strings.catalog.unknownCard}

@@ -13,8 +13,8 @@ import { ARTWORK_CROPS, cropRectPixels, type CardKind, type CropRect } from "../
 /** 卡组面板截图里的区；侧卡组暂无样本，未标定 */
 export type ZoneId = "main" | "extra";
 
-/** 布局：「查看卡组」10 列；「卡组编辑」主区 12 列、额外区 10 列 */
-export type LayoutId = "deck-view" | "deck-edit";
+/** 布局：「查看卡组」10 列；「卡组编辑」主区 12 列、额外区 10 列；「yolo」= 模型检出，布局无关 */
+export type LayoutId = "deck-view" | "deck-edit" | "yolo";
 
 /** 整数像素矩形（x、y 为左上角，不含右、下边界） */
 export type PixelRect = { x: number; y: number; width: number; height: number };

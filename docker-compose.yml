@@ -23,7 +23,8 @@ services:
     build:
       context: .
       args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+        # onnxruntime-node 只有 glibc 二进制，默认 Debian slim（alpine 下 YOLO 推理加载失败）
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-slim}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     ports:
@@ -34,6 +35,9 @@ services:
       SHARE_RATE_LIMIT_MAX: ${SHARE_RATE_LIMIT_MAX:-30}
       SHARE_RATE_LIMIT_WINDOW_MS: ${SHARE_RATE_LIMIT_WINDOW_MS:-600000}
       SHARE_RETENTION_DAYS: ${SHARE_RETENTION_DAYS:-180}
+      YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-models/yolo/card-cells.onnx}
+      YOLO_RATE_LIMIT_MAX: ${YOLO_RATE_LIMIT_MAX:-20}
+      YOLO_RATE_LIMIT_WINDOW_MS: ${YOLO_RATE_LIMIT_WINDOW_MS:-600000}
     depends_on:
       db:
         condition: service_healthy

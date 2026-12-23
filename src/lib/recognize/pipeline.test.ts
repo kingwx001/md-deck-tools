@@ -14,8 +14,9 @@ import { ARTWORK_CROPS, PHASH_ALGORITHM } from "../image/artwork.ts";
 import { cellOverlayRect, DECK_EDIT_LAYOUT, layoutSlots, type PixelRect } from "./layout.ts";
 import { compileIndex, loadMatchIndex, resetMatchIndexForTests, type MatchIndex } from "./match.ts";
 import { GridDetectError, rgbaToGray709, type DetectedCell, type GridDetection, type GridDetector } from "./grid.ts";
-import { recognizeDeck, RecognizeError } from "./pipeline.ts";
+import { recognizeDeck, recognizeDeckWithFallback, RecognizeError, type YoloBoxSource } from "./pipeline.ts";
 import { loadSampleImage, loadSampleRgba } from "./sample.ts";
+import type { YoloBox } from "./yolo-head.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const CELL_W = 50;
@@ -439,6 +440,243 @@ test("网格失败：GridDetectError 包装成 RecognizeError，原因与文案�
       assert.ok(error instanceof RecognizeError, "应包装成 RecognizeError");
       assert.equal(error.reason, "unknown-layout");
       assert.equal(error.message, "13 列对不上任何已知布局");
+      return true;
+    },
+  );
+});
+
+// ---- yolo 引擎与失败回退 ----
+
+/** 按 DECK_EDIT_LAYOUT 给出前 mainCount + extraCount 张卡的检出框（服务端原图坐标系，scale 为相对标定样本的倍数） */
+function layoutBoxes(mainCount: number, extraCount: number, scale = 1): YoloBox[] {
+  const boxes: YoloBox[] = [];
+  const emit = (zone: "main" | "extra", count: number) => {
+    const geometry = DECK_EDIT_LAYOUT.zones[zone];
+    for (let i = 0; i < count; i += 1) {
+      const row = Math.floor(i / geometry.columns);
+      const column = i % geometry.columns;
+      boxes.push({
+        x: (geometry.origin.x + column * geometry.pitch.x) * scale,
+        y: (geometry.origin.y + row * geometry.pitch.y) * scale,
+        width: geometry.cell.width * scale,
+        height: geometry.cell.height * scale,
+        confidence: 0.9,
+      });
+    }
+  };
+  emit("main", mainCount);
+  emit("extra", extraCount);
+  return boxes;
+}
+
+function yoloStub(boxes: YoloBox[], width = 719, height = 802): YoloBoxSource {
+  return async () => ({ ok: true, width, height, boxes });
+}
+
+/** 投影检测器不该被碰：碰了就炸 */
+const forbiddenDetector: GridDetector = {
+  detect: () => {
+    throw new Error("yolo 引擎不应调用投影检测器");
+  },
+};
+
+test("yolo 引擎：检出框聚行分区成同构网格，layoutId 为 yolo，逐格匹配与进度照常", async () => {
+  const progress = progressRecorder();
+  const deck = await recognizeDeck({
+    blob: new Blob([]),
+    index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+    decode: async () => noiseImage(719, 802),
+    engine: "yolo",
+    yolo: yoloStub(layoutBoxes(3, 2)),
+    detector: forbiddenDetector,
+    onProgress: progress.onProgress,
+  });
+
+  assert.equal(deck.layoutId, "yolo");
+  assert.deepEqual(
+    deck.cells.map((cell) => [cell.zone, cell.row, cell.column]),
+    [
+      ["main", 0, 0],
+      ["main", 0, 1],
+      ["main", 0, 2],
+      ["extra", 0, 0],
+      ["extra", 0, 1],
+    ],
+  );
+  assert.deepEqual(deck.cells[0].rect, { x: 72, y: 106, width: 50, height: 78 }, "检出框取整成格位矩形");
+  assert.deepEqual(deck.cells[3].rect, { x: 71, y: 581, width: 53, height: 77 });
+  assert.equal(deck.slots.length, 5, "yolo 没有空槽：slots 与 cells 一一对应");
+  assert.ok(deck.cells.every((cell) => cell.result.tier === "unrecognized"), "噪声格照常走匹配、落未识别");
+  assert.equal(progress.calls.length, 5);
+});
+
+test("yolo 引擎：服务端坐标与解码图尺寸不同时按宽高各自的缩放比映射", async () => {
+  const deck = await recognizeDeck({
+    blob: new Blob([]),
+    index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+    decode: async () => noiseImage(719, 802),
+    engine: "yolo",
+    // 服务端按原图 1438×1604（2×）回坐标，解码图是 719×802
+    yolo: yoloStub(layoutBoxes(3, 2, 2), 1438, 1604),
+    detector: forbiddenDetector,
+  });
+  assert.deepEqual(
+    deck.cells.map((cell) => [cell.zone, cell.row, cell.column]),
+    [
+      ["main", 0, 0],
+      ["main", 0, 1],
+      ["main", 0, 2],
+      ["extra", 0, 0],
+      ["extra", 0, 1],
+    ],
+  );
+  assert.deepEqual(deck.cells[0].rect, { x: 72, y: 106, width: 50, height: 78 });
+});
+
+test("yolo 服务不可用：ok:false / 抛错 / 尺寸非法 → yolo-unavailable，且不做匹配", async () => {
+  const progress = progressRecorder();
+  const sources: YoloBoxSource[] = [
+    async () => ({ ok: false }),
+    async () => {
+      throw new Error("ECONNREFUSED");
+    },
+    async () => ({ ok: true, width: 0, height: 802, boxes: [] }),
+    async () => ({ ok: true, width: Number.NaN, height: 802, boxes: [] }),
+  ];
+  for (const yolo of sources) {
+    await assert.rejects(
+      () =>
+        recognizeDeck({
+          blob: new Blob([]),
+          index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+          decode: async () => noiseImage(719, 802),
+          engine: "yolo",
+          yolo,
+          detector: forbiddenDetector,
+          onProgress: progress.onProgress,
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof RecognizeError);
+        assert.equal(error.reason, "yolo-unavailable");
+        return true;
+      },
+    );
+  }
+  assert.equal(progress.calls.length, 0);
+});
+
+test("yolo 检出结果照样过既有防护：零检出 no-row-bands、主区超 60 zone-count-invalid", async () => {
+  const run = (boxes: YoloBox[]) =>
+    recognizeDeck({
+      blob: new Blob([]),
+      index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+      decode: async () => noiseImage(719, 802),
+      engine: "yolo",
+      yolo: yoloStub(boxes),
+      detector: forbiddenDetector,
+    });
+
+  await assert.rejects(() => run([]), (error: unknown) => {
+    assert.ok(error instanceof RecognizeError);
+    assert.equal(error.reason, "no-row-bands");
+    return true;
+  });
+  // 61 张全挤在主区行距里（没有区间隔带）→ 全归主区 → 超容量
+  await assert.rejects(() => run(layoutBoxes(61, 0)), (error: unknown) => {
+    assert.ok(error instanceof RecognizeError);
+    assert.equal(error.reason, "zone-count-invalid");
+    assert.match(error.message, /主/);
+    return true;
+  });
+});
+
+test("带回退入口：yolo 失败自动改用投影法重试一次并标注 fallback", async () => {
+  const cells = [fakeCell("main", 0, 0, 10, 10), fakeCell("main", 0, 1, 70, 10)];
+  const result = await recognizeDeckWithFallback({
+    blob: new Blob([]),
+    index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+    decode: async () => noiseImage(400, 300),
+    engine: "yolo",
+    yolo: async () => ({ ok: false }),
+    detector: { detect: () => fakeDetection(cells) },
+  });
+  assert.equal(result.fallback, "projection");
+  assert.equal(result.deck.layoutId, "deck-edit");
+  assert.equal(result.deck.cells.length, 2);
+});
+
+test("带回退入口：yolo 成功不回退；解码失败、投影引擎失败都不回退", async () => {
+  const success = await recognizeDeckWithFallback({
+    blob: new Blob([]),
+    index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+    decode: async () => noiseImage(719, 802),
+    engine: "yolo",
+    yolo: yoloStub(layoutBoxes(2, 0)),
+    detector: forbiddenDetector,
+  });
+  assert.equal(success.fallback, null);
+  assert.equal(success.deck.layoutId, "yolo");
+
+  // 解码失败与引擎无关：不回退（回退也只能再失败一次）
+  await assert.rejects(
+    () =>
+      recognizeDeckWithFallback({
+        blob: new Blob([]),
+        decode: async () => {
+          throw new Error("not an image");
+        },
+        engine: "yolo",
+        yolo: async () => ({ ok: false }),
+        detector: { detect: () => fakeDetection([]) },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RecognizeError);
+      assert.equal(error.reason, "decode-failed");
+      return true;
+    },
+  );
+
+  // 投影引擎自己的失败原样抛出
+  await assert.rejects(
+    () =>
+      recognizeDeckWithFallback({
+        blob: new Blob([]),
+        index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+        decode: async () => noiseImage(719, 802),
+        engine: "projection",
+        detector: {
+          detect: () => {
+            throw new GridDetectError("no-zone-separator", "找不到分区带");
+          },
+        },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RecognizeError);
+      assert.equal(error.reason, "no-zone-separator");
+      return true;
+    },
+  );
+});
+
+test("带回退入口：回退后投影法也失败时，抛的是投影法的错误", async () => {
+  await assert.rejects(
+    () =>
+      recognizeDeckWithFallback({
+        blob: new Blob([]),
+        index: fixtureIndex([{ id: 9001, kind: "standard", hash: "0000000000000000" }]),
+        decode: async () => noiseImage(719, 802),
+        engine: "yolo",
+        yolo: async () => ({ ok: false }),
+        detector: {
+          detect: () => {
+            throw new GridDetectError("no-row-bands", "投影法也找不到行带");
+          },
+        },
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof RecognizeError);
+      assert.equal(error.reason, "no-row-bands");
+      assert.equal(error.message, "投影法也找不到行带");
       return true;
     },
   );

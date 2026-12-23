@@ -225,7 +225,7 @@ export const strings = {
 
   recognize: {
     title: "卡组截图识别",
-    lead: "把游戏内卡组面板截图转成可编辑的卡组。识别直接在你的浏览器里完成，截图不会上传到任何服务器。",
+    lead: "把游戏内卡组面板截图转成可编辑的卡组。默认投影引擎全程在你的浏览器内识别；也可切换 YOLO 引擎，把截图上传到本站服务器检测格框。",
     inputLabel: "选择截图",
     dropHint: "把截图拖到这里，点击选择文件，或直接粘贴（Ctrl / ⌘ + V）",
     dropActive: "松开鼠标开始识别",
@@ -234,7 +234,14 @@ export const strings = {
     restart: "重新识别",
     importToEditor: "导入编辑器",
     deckName: "识别的卡组",
-    privacyNote: "截图只在本页使用，不会发出任何网络请求。",
+    engineLabel: "识别引擎",
+    engineProjection: "投影匹配",
+    engineProjectionHint: "浏览器本地计算，截图不出网",
+    engineYolo: "YOLO 检测",
+    engineYoloHint: "上传截图到服务器检测格框，对布局偏差更鲁棒",
+    privacyNote: "投影引擎在本页内完成识别，截图只在本页使用，不会发出任何网络请求。",
+    privacyNoteYolo: "YOLO 引擎需要把截图上传到本站服务器做推理，仅用于本次识别，识别完即丢弃，不会保存。",
+    fallbackNote: "YOLO 引擎这次不可用，已自动回退到投影引擎完成识别。",
     detecting: "正在检测面板网格…",
     progress: (done: number, total: number) => `正在识别卡面 ${done} / ${total} 格`,
     doneTitle: "识别完成",
@@ -266,6 +273,7 @@ export const strings = {
       "认不出这个面板布局：请用游戏内「查看卡组」或「卡组编辑」界面的完整截图再试",
     errorTooSmall: "截图分辨率过低：识别不出足够大的格子，请用原始尺寸截图",
     errorPanel: "这张截图不像卡组面板：格数超出了面板容量，请确认截取的是卡组画面",
+    errorYoloUnavailable: "YOLO 引擎暂不可用（服务未就绪或请求受限），请稍后再试或改用投影引擎",
     errorGeneric: "识别失败：这张截图可能不是卡组面板",
   },
 } as const;
