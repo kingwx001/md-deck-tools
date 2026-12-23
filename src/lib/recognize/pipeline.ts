@@ -22,6 +22,7 @@ import {
 } from "./grid.ts";
 import type { LayoutId, PixelRect, ZoneId } from "./layout.ts";
 import { loadMatchIndex, matchCell, type MatchIndex, type MatchResult } from "./match.ts";
+import { applySameCardVote } from "./vote.ts";
 import { cleanCell } from "./overlay.ts";
 import { fetchYoloBoxes, type YoloClientResult } from "./yolo-client.ts";
 import { gridFromYoloBoxes } from "./yolo-grid.ts";
@@ -271,6 +272,8 @@ export async function recognizeDeck(options: RecognizeOptions): Promise<Recogniz
     options.onProgress?.(done, total);
     if (done < total) await yieldToMain();
   }
+  // 卡组级后处理：候选格里出现本卡组其他格已确认的卡时直接确认（减少手选）
+  applySameCardVote(cells);
 
   return {
     layoutId: detection.layoutId,
