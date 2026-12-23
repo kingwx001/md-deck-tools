@@ -7,7 +7,7 @@
 //
 // 顶层结构不对（拿到的不是预期的文件）时抛错，构建应当失败；单条记录的问题只写进报告，不中断。
 import { createHash } from "node:crypto";
-import type { BanlistLimit, CatalogBanlist, CatalogCard } from "../../src/lib/catalog/types.ts";
+import type { BanlistLimit, CatalogBanlist, CatalogCard, CatalogCardStats } from "../../src/lib/catalog/types.ts";
 
 export const BANLIST_SOURCE = "master-duel";
 
@@ -145,10 +145,19 @@ export type MergeResult = {
   banlist: CatalogBanlist;
   /** 卡号 → 简中卡文（MD 主条目的 sc_text；没连到 MD 条目或 sc_text 缺失的卡不出现），按卡号升序落键 */
   texts: Record<string, string>;
+  /** 卡号 → 卡面数值（种族 / 属性 / 等级 / 攻守 / 连接 / 刻度），按卡号升序落键 */
+  cardStats: Record<string, CatalogCardStats>;
   report: MergeReport;
 };
 
-type YgoprodeckCard = { id: number; name: string; type: string; frameType: string; konamiId: string | null };
+type YgoprodeckCard = {
+  id: number;
+  name: string;
+  type: string;
+  frameType: string;
+  konamiId: string | null;
+  stats: CatalogCardStats;
+};
 type MasterDuelEntry = {
   title: string;
   name: string;
@@ -298,12 +307,24 @@ export function mergeCards(input: MergeCardsInput): MergeResult {
     if (text !== undefined) texts[String(card.id)] = text;
   }
 
-  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, texts, report };
+  // 5. 卡面数值：与卡片一一对应（含魔法・陷阱），按卡号升序落键
+  const cardStats: Record<string, CatalogCardStats> = {};
+  for (const record of source) {
+    const key = String(record.id);
+    if (!cards.has(record.id) || key in cardStats) continue; // 重复卡号只保留第一条，与卡片库一致
+    cardStats[key] = record.stats;
+  }
+
+  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, texts, cardStats, report };
 }
 
-/** 版本号：卡片库与禁限表的内容哈希；生成时间不参与，所以同样的输入总是得到同样的版本号 */
-export function computeCatalogVersion(cards: readonly CatalogCard[], banlist: CatalogBanlist): string {
-  const hash = createHash("sha256").update(JSON.stringify({ cards, banlist })).digest("hex");
+/** 版本号：卡片库、禁限表与卡面数值的内容哈希；生成时间不参与，所以同样的输入总是得到同样的版本号 */
+export function computeCatalogVersion(
+  cards: readonly CatalogCard[],
+  banlist: CatalogBanlist,
+  cardStats: Record<string, CatalogCardStats>,
+): string {
+  const hash = createHash("sha256").update(JSON.stringify({ cards, banlist, cardStats })).digest("hex");
   return hash.slice(0, CATALOG_VERSION_LENGTH);
 }
 
@@ -330,7 +351,24 @@ function parseYgoprodeck(value: unknown, report: MergeReport): YgoprodeckCard[] 
     if (type === null) countMissing(report, "ygoprodeck.type");
     const konamiId = findKonamiId(record.misc_info);
     if (konamiId === null) countMissing(report, "ygoprodeck.konami_id");
-    cards.push({ id, name, type: type ?? "", frameType: asName(record.frameType) ?? "", konamiId });
+    const race = asName(record.race);
+    if (race === null) countMissing(report, "ygoprodeck.race");
+    cards.push({
+      id,
+      name,
+      type: type ?? "",
+      frameType: asName(record.frameType) ?? "",
+      konamiId,
+      stats: [
+        race,
+        asName(record.attribute),
+        asNumber(record.level),
+        asNumber(record.atk),
+        asNumber(record.def),
+        asNumber(record.linkval),
+        asNumber(record.scale),
+      ],
+    });
   });
   return cards;
 }
@@ -416,6 +454,11 @@ function asName(value: unknown): string | null {
 
 function asPasscode(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** 非负整数（等级 / 攻守 / 连接值 / 刻度）；0 攻的怪兽（如悠悠）也是合法值 */
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 /** Konami ID 在 YGOPRODeck 里是数字、在禁限表里是字符串，统一成不带前导零的十进制字符串 */

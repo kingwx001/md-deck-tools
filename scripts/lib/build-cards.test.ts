@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
-import type { CatalogBanlist, CatalogCard } from "../../src/lib/catalog/types.ts";
+import type { CatalogBanlist, CatalogCard, CatalogCardStats } from "../../src/lib/catalog/types.ts";
 import { buildCards } from "./build-cards.ts";
 import { computeCatalogVersion } from "./merge-cards.ts";
 import { SOURCES } from "./sources.ts";
@@ -18,7 +18,18 @@ const PROJECT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const YGOPRODECK_FIXTURE = {
   data: [
-    { id: 89631139, name: "Blue-Eyes White Dragon", type: "Normal Monster", frameType: "normal", misc_info: [{ konami_id: 4007 }] },
+    {
+      id: 89631139,
+      name: "Blue-Eyes White Dragon",
+      type: "Normal Monster",
+      frameType: "normal",
+      race: "Dragon",
+      attribute: "LIGHT",
+      level: 8,
+      atk: 3000,
+      def: 2500,
+      misc_info: [{ konami_id: 4007 }],
+    },
     { id: 20000002, name: "Marina, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 11 }] },
     { id: 20000003, name: "Mariña, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 12 }] },
     { id: 20000004, name: "Linkuriboh", type: "Link Monster", frameType: "link", misc_info: [{ konami_id: 22 }] },
@@ -73,6 +84,7 @@ const artifactPaths = (publicDir: string) => ({
   cards: join(publicDir, CATALOG_PATHS.cards),
   banlist: join(publicDir, CATALOG_PATHS.banlist),
   cardTexts: join(publicDir, CATALOG_PATHS.cardTexts),
+  cardStats: join(publicDir, CATALOG_PATHS.cardStats),
   manifest: join(publicDir, CATALOG_PATHS.manifest),
 });
 
@@ -130,7 +142,16 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
     const banlist = JSON.parse(await readFile(artifactPaths(publicDir).banlist, "utf8")) as CatalogBanlist;
     assert.deepEqual(banlist, { source: "master-duel", date: "2026-12-04", limits: { "20000004": 1, "89631139": 0 } });
     // 版本号由落盘的内容算出
-    assert.equal(computeCatalogVersion(cards, banlist), manifest.version);
+    const cardStats = JSON.parse(await readFile(artifactPaths(publicDir).cardStats, "utf8")) as Record<string, CatalogCardStats>;
+    assert.equal(computeCatalogVersion(cards, banlist, cardStats), manifest.version);
+
+    // 卡面数值：连上 MD 的通常怪带七维；没有维度数据的卡落全 null 元组
+    assert.deepEqual(cardStats, {
+      "20000002": [null, null, null, null, null, null, null],
+      "20000003": [null, null, null, null, null, null, null],
+      "20000004": [null, null, null, null, null, null, null],
+      "89631139": ["Dragon", "LIGHT", 8, 3000, 2500, null, null],
+    });
 
     // 卡文：连上的 MD 主条目带 sc_text；没连上（20000004）或歧义未连接（20000002/20000003）的卡不出现
     const texts = JSON.parse(await readFile(artifactPaths(publicDir).cardTexts, "utf8")) as Record<string, string>;
@@ -141,6 +162,7 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
     assert.ok(lines.includes("  卡片 4 张：Master Duel 卡池 1 张，额外卡组 1 张"), lines.join("\n"));
     assert.ok(lines.includes("  禁限表 master-duel · 2026-12-04：2 条（禁止 1、限制 1、准限制 0）"), lines.join("\n"));
     assert.ok(lines.includes("  卡牌文本 1 条：MD 卡池的简中效果文本"), lines.join("\n"));
+    assert.ok(lines.includes("  卡面数值 4 条：种族 / 属性 / 等级 / 攻守 / 连接 / 刻度"), lines.join("\n"));
     assert.ok(lines.includes("  未匹配的 MD 条目（1）"), lines.join("\n"));
     assert.ok(lines.includes("    Ghost (Master Duel)：卡片库里没有叫 Ghost 的卡"), lines.join("\n"));
     assert.ok(lines.includes("  英文名相同的记录（1）"), lines.join("\n"));
@@ -196,7 +218,7 @@ test("数据源取不到时构建失败并指出是哪个数据源，已有产�
       /yaml-yugi-limit-regulation master-duel：获取 http:\/\/192\.0\.2\.1\/banlist\.json 失败（HTTP 503）/,
     );
     assert.deepEqual(await snapshot(publicDir), before);
-    assert.deepEqual((await readdir(join(publicDir, "data"))).sort(), ["banlist.json", "card-texts.json", "cards.json", "manifest.json"]);
+    assert.deepEqual((await readdir(join(publicDir, "data"))).sort(), ["banlist.json", "card-stats.json", "card-texts.json", "cards.json", "manifest.json"]);
 
     // 两个数据源同时失败时两个原因都报出来
     const other = "http://192.0.2.2/master-duel-raw.json";

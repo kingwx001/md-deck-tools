@@ -37,12 +37,17 @@ function fixture(): Fixture {
         ygoprodeckCard(BLUE_EYES, "Blue-Eyes White Dragon", {
           type: "Normal Monster",
           misc_info: [{ konami_id: 4007 }],
+          race: "Dragon",
+          attribute: "LIGHT",
+          level: 8,
+          atk: 3000,
+          def: 2500,
         }),
-        ygoprodeckCard(20000002, "Falchion Beta", { type: "Spell Card" }),
+        ygoprodeckCard(20000002, "Falchion Beta", { type: "Spell Card", race: "Normal" }),
         ygoprodeckCard(20000003, "Marina, Princess of Sunflowers"),
         ygoprodeckCard(20000004, "Spell Reactor RE"),
-        ygoprodeckCard(20000005, "Borrelsword Dragon", { type: "Link Monster" }),
-        ygoprodeckCard(20000006, "Solemn Strike", { misc_info: [] }),
+        ygoprodeckCard(20000005, "Borrelsword Dragon", { type: "Link Monster", race: "Dragon", attribute: "DARK", atk: 3000, linkval: 4 }),
+        ygoprodeckCard(20000006, "Solemn Strike", { type: "Trap Card", race: "Counter", misc_info: [] }),
       ],
     },
     masterDuelRaw: [
@@ -94,6 +99,39 @@ test("按规范化英文名连接 MD 整包：稀有度、简中名、卡文进�
     "20000003": "这张卡召唤成功时才能发动。",
     [String(BLUE_EYES)]: "以高攻击力著称的传说之龙。",
   });
+});
+
+test("卡面数值：每个卡号一条 7 元组（种族 / 属性 / 等级 / 攻守 / 连接 / 刻度），缺的维度落 null", () => {
+  const { cardStats } = mergeCards(fixture());
+
+  // 通常怪：七维里等级攻守全有，连接 / 刻度为 null
+  assert.deepEqual(cardStats[String(BLUE_EYES)], ["Dragon", "LIGHT", 8, 3000, 2500, null, null]);
+  // 魔法：只有种类进种族位，其余全 null
+  assert.deepEqual(cardStats["20000002"], ["Normal", null, null, null, null, null, null]);
+  // 陷阱同理
+  assert.deepEqual(cardStats["20000006"], ["Counter", null, null, null, null, null, null]);
+  // 连接怪：等级 / 防御为 null，linkval 落连接位
+  assert.deepEqual(cardStats["20000005"], ["Dragon", "DARK", null, 3000, null, 4, null]);
+  // 没有任何维度数据的卡落全 null 元组，条目一个不少
+  assert.deepEqual(cardStats["20000003"], [null, null, null, null, null, null, null]);
+  assert.deepEqual(cardStats["20000004"], [null, null, null, null, null, null, null]);
+  assert.equal(Object.keys(cardStats).length, 6);
+});
+
+test("卡面数值：卡号重复的第二条记录不进字典；未通过校验的记录（卡号缺失被跳过）也不进", () => {
+  const { cardStats } = mergeCards({
+    ygoprodeck: {
+      data: [
+        ygoprodeckCard(1, "First", { race: "Warrior" }),
+        ygoprodeckCard(1, "Second", { race: "Dragon" }),
+        { name: "No Id", race: "Fiend" },
+      ],
+    },
+    masterDuelRaw: [],
+    banlist: { date: "2026-12-04", regulation: {} },
+  });
+
+  assert.deepEqual(cardStats, { "1": ["Warrior", null, null, null, null, null, null] });
 });
 
 test("normalizeCardName：NFKC、忽略大小写、合并空白，并抹平变音符号、中点、希腊字母", () => {
@@ -259,6 +297,7 @@ test("缺字段：可选字段缺失时留空并计数；缺卡号或英文名�
   assert.deepEqual(report.missingOptionalFields, {
     "ygoprodeck.type": 1,
     "ygoprodeck.konami_id": 1,
+    "ygoprodeck.race": 3,
     "master-duel.rarity": 1,
     "master-duel.ja_name": 1,
     "master-duel.sc_name": 1,
@@ -324,13 +363,17 @@ test("不传 aliases 时使用内置别名表", () => {
 test("版本号：同样输入两次相同，输入顺序不同也相同，改动一条记录后变化", () => {
   const first = mergeCards(fixture());
   const second = mergeCards(fixture());
-  const version = computeCatalogVersion(first.cards, first.banlist);
+  const version = computeCatalogVersion(first.cards, first.banlist, first.cardStats);
 
   assert.match(version, new RegExp(`^[0-9a-f]{${CATALOG_VERSION_LENGTH}}$`));
-  assert.equal(version, computeCatalogVersion(second.cards, second.banlist));
+  assert.equal(version, computeCatalogVersion(second.cards, second.banlist, second.cardStats));
   // 产物写成 JSON 再读回来，算出的版本号不变
   assert.equal(
-    computeCatalogVersion(JSON.parse(JSON.stringify(first.cards)), JSON.parse(JSON.stringify(first.banlist))),
+    computeCatalogVersion(
+      JSON.parse(JSON.stringify(first.cards)),
+      JSON.parse(JSON.stringify(first.banlist)),
+      JSON.parse(JSON.stringify(first.cardStats)),
+    ),
     version,
   );
 
@@ -339,17 +382,17 @@ test("版本号：同样输入两次相同，输入顺序不同也相同，改�
   reordered.masterDuelRaw.reverse();
   reordered.banlist = { date: "2026-12-04", regulation: { 5: 3, 9999: 2, 3: 1, 4007: 0 } };
   const reorderedResult = mergeCards(reordered);
-  assert.equal(computeCatalogVersion(reorderedResult.cards, reorderedResult.banlist), version);
+  assert.equal(computeCatalogVersion(reorderedResult.cards, reorderedResult.banlist, reorderedResult.cardStats), version);
 
   const renamed = fixture();
   renamed.ygoprodeck.data[0]!.name = "Blue-Eyes Alternative White Dragon";
   const renamedResult = mergeCards(renamed);
-  assert.notEqual(computeCatalogVersion(renamedResult.cards, renamedResult.banlist), version);
+  assert.notEqual(computeCatalogVersion(renamedResult.cards, renamedResult.banlist, renamedResult.cardStats), version);
 
   const relimited = fixture();
   relimited.banlist.regulation[4007] = 1;
   const relimitedResult = mergeCards(relimited);
-  assert.notEqual(computeCatalogVersion(relimitedResult.cards, relimitedResult.banlist), version);
+  assert.notEqual(computeCatalogVersion(relimitedResult.cards, relimitedResult.banlist, relimitedResult.cardStats), version);
   // 只改禁限表时，卡片库部分不变
   assert.deepEqual(relimitedResult.cards, first.cards);
 });

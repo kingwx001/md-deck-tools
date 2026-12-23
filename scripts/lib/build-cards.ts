@@ -5,7 +5,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
-import type { CatalogBanlist, CatalogManifest } from "../../src/lib/catalog/types.ts";
+import type { CatalogBanlist, CatalogCardStats, CatalogManifest } from "../../src/lib/catalog/types.ts";
 import { computeCatalogVersion, MD_NAME_ALIASES, mergeCards, type MergeReport } from "./merge-cards.ts";
 import { loadSource, SOURCES, type LoadSourceOptions, type LoadedSource } from "./sources.ts";
 
@@ -31,12 +31,12 @@ export type BuildCardsResult = {
 export async function buildCards(options: BuildCardsOptions = {}): Promise<BuildCardsResult> {
   const [ygoprodeck, masterDuel, banlistSource] = await loadAll(["ygoprodeck", "masterDuel", "banlist"], options);
 
-  const { cards, banlist, texts, report } = mergeCards({
+  const { cards, banlist, texts, cardStats, report } = mergeCards({
     ygoprodeck: parseJson(ygoprodeck, SOURCES.ygoprodeck),
     masterDuelRaw: parseJson(masterDuel, SOURCES.masterDuel),
     banlist: parseJson(banlistSource, SOURCES.banlist),
   });
-  const version = computeCatalogVersion(cards, banlist);
+  const version = computeCatalogVersion(cards, banlist, cardStats);
   const generatedAt = (options.now ?? (() => new Date()))().toISOString();
   const manifest: CatalogManifest = {
     version,
@@ -51,6 +51,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
     [join(publicDir, CATALOG_PATHS.cards), `${JSON.stringify(cards)}\n`],
     [join(publicDir, CATALOG_PATHS.banlist), `${JSON.stringify(banlist)}\n`],
     [join(publicDir, CATALOG_PATHS.cardTexts), `${JSON.stringify(texts)}\n`],
+    [join(publicDir, CATALOG_PATHS.cardStats), `${JSON.stringify(cardStats)}\n`],
     [join(publicDir, CATALOG_PATHS.manifest), `${JSON.stringify(manifest, null, 2)}\n`],
   ];
   await writeAllAtomically(files);
@@ -61,6 +62,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
     banlist,
     report,
     texts,
+    cardStats,
     sources: [
       { label: SOURCES.ygoprodeck.label, count: report.sourceCounts.ygoprodeck, loaded: ygoprodeck },
       { label: SOURCES.masterDuel.label, count: report.sourceCounts.masterDuel, loaded: masterDuel },
@@ -115,6 +117,7 @@ type ReportContext = {
   banlist: CatalogBanlist;
   report: MergeReport;
   texts: Record<string, string>;
+  cardStats: Record<string, CatalogCardStats>;
   sources: ReadonlyArray<{ label: string; count: number; loaded: LoadedSource }>;
 };
 
@@ -128,6 +131,7 @@ export function formatBuildReport(context: ReportContext): string[] {
     `  禁限表 ${banlist.source} · ${banlist.date}：${formatCount(manifest.banlist.entries)} 条` +
       `（禁止 ${levels.banned}、限制 ${levels.limited}、准限制 ${levels.semiLimited}）`,
     `  卡牌文本 ${formatCount(Object.keys(context.texts).length)} 条：MD 卡池的简中效果文本`,
+    `  卡面数值 ${formatCount(Object.keys(context.cardStats).length)} 条：种族 / 属性 / 等级 / 攻守 / 连接 / 刻度`,
     "数据源",
     ...context.sources.map(
       ({ label, count, loaded }) => `  ${label}：${formatCount(count)} 条，${describeLoaded(loaded)}`,

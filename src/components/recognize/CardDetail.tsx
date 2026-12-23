@@ -1,13 +1,16 @@
 "use client";
 
-// 卡详情面板（识别页功能增强）：点确认表的确认 / 候选行展开——大卡图、显示名 / 英文名 / 类型 / 稀有度、
+// 卡详情面板（识别页功能增强）：点确认表的确认 / 候选行展开——大卡图（简中原画）、显示名 / 英文名 / 类型 / 稀有度、
+// 类别徽标（怪兽・效果 / 永续陷阱）、种族・属性・星级与攻守（龙/炎 ★8 3000/2500）、
 // 禁限警告条（禁 0 红、限 1 / 准限 2 琥珀）、完整简中卡文；候选格再带「候选匹配」缩略图区就地换选。
-// 卡文来自 card-texts.json（数 MB，不进首屏），面板打开时才懒加载，失败可重试；
-// 请求与解析在 lib/catalog/card-texts.ts，本组件只管渲染与状态。
+// 卡文来自 card-texts.json、卡面数值来自 card-stats.json（都数 MB，不进首屏），面板打开时才懒加载；
+// 卡文失败给重试，数值失败静默（只少一行徽标文案）；请求与解析在 lib/catalog，本组件只管渲染与状态。
 import { useCallback, useEffect, useState } from "react";
+import { loadCardStats, type CardStats } from "../../lib/catalog/card-stats.ts";
 import { loadCardTexts, type CardTexts } from "../../lib/catalog/card-texts.ts";
 import type { Catalog } from "../../lib/catalog/load.ts";
 import { cardDisplayName } from "../../lib/catalog/name.ts";
+import { categoryChips, describeCardStats } from "../../lib/catalog/stat-labels.ts";
 import type { BanlistLimit } from "../../lib/catalog/types.ts";
 import { strings } from "../../lib/i18n/strings.zh-CN.ts";
 import type { MatchCandidate } from "../../lib/recognize/match.ts";
@@ -72,6 +75,28 @@ function useCardTexts(): [TextState, () => void] {
   return [state, retry];
 }
 
+type StatsState = { status: "loading" } | { status: "ready"; stats: CardStats } | { status: "error" };
+
+/** 卡面数值懒加载：面板挂载即请求（模块级缓存让后续打开直接命中）；失败静默不显示数值行 */
+function useCardStats(): StatsState {
+  const [state, setState] = useState<StatsState>({ status: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    loadCardStats().then(
+      (stats) => {
+        if (!cancelled) setState({ status: "ready", stats });
+      },
+      () => {
+        if (!cancelled) setState({ status: "error" });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return state;
+}
+
 export function CardDetail({
   selection,
   catalog,
@@ -85,11 +110,15 @@ export function CardDetail({
   onPick?: (cellIndex: number, cardId: number) => void;
 }) {
   const [textState, retryTexts] = useCardTexts();
+  const statsState = useCardStats();
   const card = catalog.cardsById.get(selection.cardId);
   if (card === undefined) return null; // 索引与卡片库同源，正常不会发生
   const name = cardDisplayName(card);
   const limit = catalog.banlist.limits[String(selection.cardId)];
   const text = textState.status === "ready" ? textState.texts.get(selection.cardId) : undefined;
+  const stats = statsState.status === "ready" ? statsState.stats.get(selection.cardId) : undefined;
+  const chips = categoryChips(card.type);
+  const description = stats !== undefined ? describeCardStats(card.type, stats) : null;
   // 候选区只在「候选格选中」时出现；先把换选回调算好，避免 JSX 回调里再做窄化
   const cellIndex = selection.cellIndex;
   const candidates = selection.candidates;
@@ -110,8 +139,8 @@ export function CardDetail({
         ✕
       </button>
       <div className="flex flex-col gap-4 sm:flex-row">
-        <div className="w-36 shrink-0 self-start">
-          <CardImage cardId={card.id} alt={strings.card.imageAlt(name)} size="half" eager />
+        <div className="w-44 shrink-0 self-start sm:w-52">
+          <CardImage cardId={card.id} alt={strings.card.imageAlt(name)} size="full" eager />
         </div>
         <div className="min-w-0 flex-1 pr-8 sm:pr-10">
           <h2 className="text-lg font-bold text-ink">{name}</h2>
@@ -119,6 +148,23 @@ export function CardDetail({
             {card.name} · {card.type}
             {card.md?.rarity !== null && card.md !== null ? ` · ${card.md.rarity}` : ""}
           </p>
+          {chips.length > 0 ? (
+            <p className="mt-2 flex flex-wrap gap-1.5">
+              {chips.map((chip) => (
+                <span
+                  key={chip}
+                  className="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-medium leading-4 text-muted"
+                >
+                  {chip}
+                </span>
+              ))}
+            </p>
+          ) : null}
+          {description !== null && (description.traits !== "" || description.atkDef !== null) ? (
+            <p className="mt-1.5 text-xs font-medium leading-5 text-ink">
+              {[description.traits, description.atkDef].filter((part) => part !== null && part !== "").join(" ")}
+            </p>
+          ) : null}
           <p className="mt-0.5 text-xs text-muted">
             {strings.card.cardId} {card.id}
             {card.konamiId !== null ? ` · ${strings.card.konamiId} ${card.konamiId}` : ""}

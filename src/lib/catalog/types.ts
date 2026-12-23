@@ -46,6 +46,21 @@ export type CatalogCard = {
 /** 禁限等级，即允许放进卡组的张数：0 禁用、1 限制、2 准限制 */
 export type BanlistLimit = 0 | 1 | 2;
 
+/**
+ * public/data/card-stats.json 的一条记录，按固定顺序的元组：种族 / 属性 / 等级 / 攻击 / 防御 / 连接值 / 灵摆刻度。
+ * 数据源（YGOPRODeck）对该卡不适用的维度为 null：魔法・陷阱只有种族（其种类，如 Normal / Continuous），
+ * 连接怪没有等级与防御，非灵摆没有刻度。元组省体积（全站 1.5 万条约数百 KB，gzip 后更小），顺序以这里为准。
+ */
+export type CatalogCardStats = readonly [
+  race: string | null,
+  attribute: string | null,
+  level: number | null,
+  atk: number | null,
+  def: number | null,
+  link: number | null,
+  scale: number | null,
+];
+
 /** public/data/banlist.json：只列出被限制的卡 */
 export type CatalogBanlist = {
   /** 禁限表来源标识，例如 master-duel */
