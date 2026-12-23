@@ -34,4 +34,4 @@
 - [x] 6.1 `package.json`：新增 `onnxruntime-node`（dependencies），`sharp` 移到 dependencies；`.env.example` 补 `YOLO_MODEL_PATH` 与限流变量；Dockerfile 运行阶段 COPY `models/`（验证：`pnpm install` 后 lockfile 更新）
 - [x] 6.2 全量验证：`pnpm test` 全绿（371，含形状门 2 例）+ `pnpm lint` 0 问题 + `pnpm build` 成功（验证：三条命令输出）
 - [x] 6.3 docker 重建（`docker compose build app && docker compose up -d app`，node:24-slim + models/ + onnxruntime .so 进镜像）后验收：容器 healthy、`POST /api/recognize/yolo` 对 md-screenshot.png 返回 200 与 75 框（全部格位尺寸，往返 198ms）、/recognize 200、text/plain 415 invalid_content_type（验证：curl 输出与检出数）
-- [ ] 6.4 提交并推送（沿用既有授权），OpenSpec 归档变更（验证：git log 含变更提交）
+- [x] 6.4 提交并推送（沿用既有授权），OpenSpec 归档变更（验证：git log 含变更提交）
