@@ -19,6 +19,8 @@ import { CardImage } from "../cards/CardImage.tsx";
 /** 详情面板的选中来源：确认卡行只带卡号；候选格再带格位与候选列表（供面板里就地换选） */
 export type CardDetailSelection = {
   cardId: number;
+  /** 异画 / 出框卡图 image id：确认档命中变体时带上，大图直接显示那张画；主图或手选不带 */
+  artId?: number | null;
   /** 候选格才带：面板据此展示「候选匹配」区 */
   cellIndex?: number;
   candidates?: readonly MatchCandidate[];
@@ -140,7 +142,7 @@ export function CardDetail({
       </button>
       <div className="flex flex-col gap-4 sm:flex-row">
         <div className="w-44 shrink-0 self-start sm:w-52">
-          <CardImage cardId={card.id} alt={strings.card.imageAlt(name)} size="full" eager />
+          <CardImage cardId={card.id} artId={selection.artId ?? null} alt={strings.card.imageAlt(name)} size="full" eager />
         </div>
         <div className="min-w-0 flex-1 pr-8 sm:pr-10">
           <h2 className="text-lg font-bold text-ink">{name}</h2>
@@ -148,6 +150,13 @@ export function CardDetail({
             {card.name} · {card.type}
             {card.md?.rarity !== null && card.md !== null ? ` · ${card.md.rarity}` : ""}
           </p>
+          {selection.artId != null ? (
+            <p className="mt-2">
+              <span className="rounded-full border border-accent bg-accent-soft px-2 py-0.5 text-[11px] font-medium leading-4 text-accent">
+                {strings.recognize.detailAltArt}
+              </span>
+            </p>
+          ) : null}
           {chips.length > 0 ? (
             <p className="mt-2 flex flex-wrap gap-1.5">
               {chips.map((chip) => (
@@ -213,7 +222,7 @@ export function CardDetail({
                         (candidate.cardId === selection.cardId ? "border-accent" : "border-line")
                       }
                     >
-                      <CardImage cardId={candidate.cardId} alt={strings.card.imageAlt(candidateName)} size="thumb" />
+                      <CardImage cardId={candidate.cardId} artId={candidate.artId} alt={strings.card.imageAlt(candidateName)} size="thumb" />
                     </button>
                   );
                 })}

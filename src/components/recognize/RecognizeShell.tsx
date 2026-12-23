@@ -112,10 +112,15 @@ export function RecognizeShell() {
       if (result === undefined) return;
       if (result.tier === "confirmed") {
         setCellFocus(null);
-        setSelected({ cardId: result.cardId });
+        setSelected({ cardId: result.cardId, artId: result.artId });
       } else if (result.tier === "candidates") {
         setCellFocus(null);
-        setSelected({ cardId: result.candidates[0].cardId, cellIndex, candidates: result.candidates });
+        setSelected({
+          cardId: result.candidates[0].cardId,
+          artId: result.candidates[0].artId,
+          cellIndex,
+          candidates: result.candidates,
+        });
       } else {
         setSelected(null);
         setCellFocus(cellIndex);

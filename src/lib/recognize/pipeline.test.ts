@@ -12,7 +12,7 @@ import sharp from "sharp";
 
 import { ARTWORK_CROPS, PHASH_ALGORITHM } from "../image/artwork.ts";
 import { cellOverlayRect, DECK_EDIT_LAYOUT, layoutSlots, type PixelRect } from "./layout.ts";
-import { compileIndex, loadMatchIndex, resetMatchIndexForTests, type MatchIndex } from "./match.ts";
+import { compileIndex, loadMatchIndex, matchCell, resetMatchIndexForTests, type MatchIndex } from "./match.ts";
 import { GridDetectError, rgbaToGray709, type DetectedCell, type GridDetection, type GridDetector } from "./grid.ts";
 import { recognizeDeck, recognizeDeckWithFallback, RecognizeError, type YoloBoxSource } from "./pipeline.ts";
 import { loadSampleImage, loadSampleRgba } from "./sample.ts";
@@ -281,6 +281,58 @@ test("合成 483 满编图：75 格全确认、按区聚合成主 60 / 额外 15
   assert.deepEqual(deck.counts.extra, [{ cardId: 483, count: 15 }]);
   assert.deepEqual(deck.totals, { main: 60, extra: 15 });
   assert.equal(progress.calls.length, 75, "进度回调应逐格触发");
+});
+
+test("合成异画格（14558128 变体图）：确认到主卡号 14558127 并透传 artId", async (t) => {
+  const source = path.join(ROOT, "scripts/.cache/cards_small/14558128.jpg");
+  if (!existsSync(source)) {
+    t.skip("需要 scripts/.cache/cards_small 变体参考图缓存（pnpm data:phash 生成）");
+    return;
+  }
+  const pixels = await syntheticCell(source);
+  const image = noiseImage(719, 802);
+  const slots = layoutSlots(DECK_EDIT_LAYOUT);
+  const first = slots.find((slot) => slot.zone === "main");
+  assert.ok(first, "布局应有主区格位");
+  paintCellInto(image, pixels, first.rect);
+  const detector: GridDetector = {
+    detect: () => fakeDetection([fakeCell(first.zone, first.row, first.column, first.rect.x, first.rect.y)]),
+  };
+
+  const deck = await recognizeDeck({
+    blob: new Blob([]),
+    index: await realIndex(),
+    decode: async () => image,
+    detector,
+  });
+
+  assert.equal(deck.cells.length, 1);
+  const result = deck.cells[0].result;
+  assert.ok(result.tier === "confirmed", `异画参考图合成格应确认命中，实际 ${JSON.stringify(result)}`);
+  assert.equal(result.cardId, 14558127, "确认结果应是主卡号");
+  assert.equal(result.artId, 14558128, "确认结果应带变体卡图 id");
+});
+
+test("异画格对仅主图条目的索引出未识别：变体条目是异画识别的必要条件", async (t) => {
+  const source = path.join(ROOT, "scripts/.cache/cards_small/14558128.jpg");
+  if (!existsSync(source)) {
+    t.skip("需要 scripts/.cache/cards_small 变体参考图缓存（pnpm data:phash 生成）");
+    return;
+  }
+  const raw = JSON.parse((await readFile(path.join(ROOT, "public/data/phash-index.json"))).toString()) as {
+    entries: { id: number; art?: number; kind: "standard" | "pendulum"; hash: string }[];
+  };
+  const main = raw.entries.find((entry) => entry.id === 14558127 && entry.art === undefined);
+  assert.ok(main, "索引应含 14558127 主图条目");
+  const pixels = await syntheticCell(source);
+  // 只收主图条目：控制组证明异画格不是靠主图条目碰巧确认的
+  const index = fixtureIndex([{ id: main.id, kind: main.kind, hash: main.hash }]);
+  const result = matchCell(index, pixels, CELL_W, CELL_H);
+  assert.equal(
+    result.tier,
+    "unrecognized",
+    `只含主图条目时异画格应未识别（实际 ${JSON.stringify(result)}）——能确认说明主图与异画低频结构无法区分，变体条目模型需重审`,
+  );
 });
 
 test("进度回调：小桩网格恰好每格一次、done 单调、结果逐格产出", async () => {

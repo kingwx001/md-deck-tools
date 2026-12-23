@@ -38,9 +38,16 @@ services:
       YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-models/yolo/card-cells.onnx}
       YOLO_RATE_LIMIT_MAX: ${YOLO_RATE_LIMIT_MAX:-20}
       YOLO_RATE_LIMIT_WINDOW_MS: ${YOLO_RATE_LIMIT_WINDOW_MS:-600000}
+      # 卡片数据定时刷新：每轮重建卡片库 + pHash 索引，让新卡与异画参考图自动进站（毫秒，默认 6 小时）
+      DATA_REFRESH_INTERVAL_MS: ${DATA_REFRESH_INTERVAL_MS:-21600000}
+      # 抓取缓存目录固定到命名卷，跨容器重建增量复用参考图下载
+      MDT_CACHE_DIR: /app/scripts/.cache
+    volumes:
+      - data_cache:/app/scripts/.cache
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   db_data:
+  data_cache:

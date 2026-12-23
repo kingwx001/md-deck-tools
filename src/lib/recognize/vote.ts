@@ -4,6 +4,7 @@
 // 确认档与未识别格不动；一格的候选列表若含多张已确认卡（罕见），取汉明距离最小的一张；
 // 距离沿用该候选的原始距离（落在候选带），不虚报为确认档阈值内的值。
 
+import type { MatchCandidate } from "./match.ts";
 import type { RecognizedCell } from "./pipeline.ts";
 
 /**
@@ -22,14 +23,14 @@ export function applySameCardVote(cells: RecognizedCell[]): number {
   let voted = 0;
   for (const cell of cells) {
     if (cell.result.tier !== "candidates") continue;
-    let best: { cardId: number; distance: number } | null = null;
+    let best: MatchCandidate | null = null;
     for (const candidate of cell.result.candidates) {
       const distance = confirmedDistances.get(candidate.cardId);
       if (distance === undefined) continue;
       if (best === null || candidate.distance < best.distance) best = candidate;
     }
     if (best === null) continue;
-    cell.result = { tier: "confirmed", cardId: best.cardId, distance: best.distance };
+    cell.result = { tier: "confirmed", cardId: best.cardId, distance: best.distance, artId: best.artId };
     voted += 1;
   }
   return voted;

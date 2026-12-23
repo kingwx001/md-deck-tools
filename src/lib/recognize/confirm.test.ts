@@ -19,13 +19,13 @@ function cell(zone: ZoneId, result: MatchResult): RecognizedCell {
 }
 
 function confirmed(id: number): MatchResult {
-  return { tier: "confirmed", cardId: id, distance: 4 };
+  return { tier: "confirmed", cardId: id, distance: 4, artId: null };
 }
 
 function candidates(ids: [number, number, number, number, number]): MatchResult {
   return {
     tier: "candidates",
-    candidates: ids.map((cardId, i) => ({ cardId, distance: 11 + i })),
+    candidates: ids.map((cardId, i) => ({ cardId, distance: 11 + i, artId: null })),
     bestDistance: 11,
   };
 }
@@ -64,16 +64,16 @@ describe("buildConfirmTable", () => {
       ["card", "card", "candidates", "unrecognized"],
     );
     const [rowA, rowB, rowCand, rowUnrec] = rows;
-    assert.deepEqual(rowA, { kind: "card", cardId: 483, count: 3, picked: false });
-    assert.deepEqual(rowB, { kind: "card", cardId: 41546, count: 1, picked: false });
+    assert.deepEqual(rowA, { kind: "card", cardId: 483, artId: null, count: 3, picked: false });
+    assert.deepEqual(rowB, { kind: "card", cardId: 41546, artId: null, count: 1, picked: false });
     assert.equal(rowCand.kind, "candidates");
-    assert.deepEqual(rowCand.candidates, [1, 2, 3, 4, 5].map((cardId, i) => ({ cardId, distance: 11 + i })));
+    assert.deepEqual(rowCand.candidates, [1, 2, 3, 4, 5].map((cardId, i) => ({ cardId, distance: 11 + i, artId: null })));
     assert.equal(rowCand.cellIndex, 4);
     assert.equal(rowUnrec.kind, "unrecognized");
     assert.equal(rowUnrec.cellIndex, 5);
     assert.equal(assigned, 4);
     assert.equal(filled, 6);
-    assert.deepEqual(table.zones.extra.rows, [{ kind: "card", cardId: 999, count: 1, picked: false }]);
+    assert.deepEqual(table.zones.extra.rows, [{ kind: "card", cardId: 999, artId: null, count: 1, picked: false }]);
     assert.deepEqual(table.tiers, { confirmed: 5, candidates: 1, unrecognized: 1 });
     assert.deepEqual(table.totals, { main: 4, extra: 1 });
   });
@@ -88,7 +88,7 @@ describe("buildConfirmTable", () => {
     const overrides: ConfirmOverrides = new Map([[3, 483]]);
     const table = buildConfirmTable(deck, overrides);
 
-    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 4, picked: true }]);
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, artId: null, count: 4, picked: true }]);
     assert.equal(table.zones.main.assigned, 4);
     assert.deepEqual(table.tiers, { confirmed: 4, candidates: 0, unrecognized: 0 });
     assert.deepEqual(table.totals, { main: 4, extra: 0 });
@@ -109,9 +109,9 @@ describe("buildConfirmTable", () => {
     const table = buildConfirmTable(deck, overrides);
 
     assert.deepEqual(table.zones.main.rows, [
-      { kind: "card", cardId: 483, count: 2, picked: true },
-      { kind: "card", cardId: 41142661, count: 1, picked: true },
-      { kind: "card", cardId: 41546, count: 1, picked: false },
+      { kind: "card", cardId: 483, artId: null, count: 2, picked: true },
+      { kind: "card", cardId: 41142661, artId: null, count: 1, picked: true },
+      { kind: "card", cardId: 41546, artId: null, count: 1, picked: false },
     ]);
     assert.deepEqual(table.tiers, { confirmed: 4, candidates: 0, unrecognized: 0 });
   });
@@ -128,10 +128,25 @@ describe("buildConfirmTable", () => {
       [3, 777],
     ]);
     const table = buildConfirmTable(deck, overrides);
-    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 2, picked: true }]);
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, artId: null, count: 2, picked: true }]);
     assert.deepEqual(table.zones.extra.rows, [
-      { kind: "card", cardId: 999, count: 1, picked: false },
-      { kind: "card", cardId: 777, count: 1, picked: true },
+      { kind: "card", cardId: 999, artId: null, count: 1, picked: false },
+      { kind: "card", cardId: 777, artId: null, count: 1, picked: true },
+    ]);
+  });
+
+  it("异画确认格的 artId 进卡行（行内首条非 null）；手选格不带 artId", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)), // 主图命中：artId null
+      cell("main", { tier: "confirmed", cardId: 483, distance: 6, artId: 14558128 }),
+      cell("main", candidates([483, 2, 3, 4, 5])), // 手选 483：覆盖只记卡号
+      cell("main", { tier: "confirmed", cardId: 41546, distance: 5, artId: 41546846 }),
+    ]);
+    const overrides: ConfirmOverrides = new Map([[2, 483]]);
+    const table = buildConfirmTable(deck, overrides);
+    assert.deepEqual(table.zones.main.rows, [
+      { kind: "card", cardId: 483, artId: 14558128, count: 3, picked: true },
+      { kind: "card", cardId: 41546, artId: 41546846, count: 1, picked: false },
     ]);
   });
 
@@ -143,7 +158,7 @@ describe("buildConfirmTable", () => {
     ]);
     const table = buildConfirmTable(deck, overrides);
     assert.deepEqual(table.zones.extra, { zone: "extra", rows: [], assigned: 0, filled: 0 });
-    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, count: 1, picked: true }]);
+    assert.deepEqual(table.zones.main.rows, [{ kind: "card", cardId: 483, artId: null, count: 1, picked: true }]);
     assert.deepEqual(table.totals, { main: 1, extra: 0 });
   });
 

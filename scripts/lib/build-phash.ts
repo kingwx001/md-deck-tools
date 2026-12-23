@@ -1,8 +1,9 @@
-// pHash 参考索引的构建：读卡片库 → 逐张下载参考小图（缓存、并发受限、失败重试）→ 解码并裁出插图 → 计算 pHash
-// → 自检 → 写出 public/data/phash-index.json。产物里没有时间戳，同样的输入得到逐字节相同的文件。
+// pHash 参考索引的构建：读卡片库与变体表 → 逐张下载主图与变体参考小图（缓存、并发受限、失败重试）
+// → 解码并裁出插图 → 计算 pHash → 自检 → 写出 public/data/phash-index.json。产物里没有时间戳，同样的输入得到逐字节相同的文件。
 //
-// 参考图 404 的卡只写进报告、索引里跳过。网络错误、5xx、解码失败这类「下次再跑可能就好了」的问题视为构建失败：
-// 不覆盖已有索引，重跑时已下载的图从缓存续上。
+// 每张卡一条主图条目；art-variants.json 里的每张变体图（MD 异画 / 出框卡的卡图，image id 与 MDM konamiID 一致）
+// 额外加一条带 art 的条目。参考图 404 只写进报告、索引里跳过该条；网络错误、5xx、解码失败这类「下次再跑可能就好了」
+// 的问题视为构建失败：不覆盖已有索引，重跑时已下载的图从缓存续上。
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -45,7 +46,7 @@ export type BuildPhashOptions = {
   log?: (line: string) => void;
 };
 
-export type SkippedCard = { id: number; error: string };
+export type SkippedCard = { id: number; /** 变体参考图的 image id；主图条目没有此字段 */ art?: number; error: string };
 
 export type BuildPhashStats = {
   total: number;
@@ -54,13 +55,15 @@ export type BuildPhashStats = {
   downloaded: number;
   standard: number;
   pendulum: number;
+  /** 变体参考哈希条数（异画 / 出框），standard / pendulum 只数主图条目 */
+  variants: number;
 };
 
 export type BuildPhashResult = {
   index: PhashIndex;
   /** 写出的文件 */
   file: string;
-  /** 参考图不存在（404）的卡，索引里没有它们 */
+  /** 参考图不存在（404）跳过、没进索引的图（含变体），网络类失败走构建失败 */
   missing: SkippedCard[];
   stats: BuildPhashStats;
   elapsedMs: number;
@@ -88,9 +91,11 @@ export async function hashCardImage(image: Uint8Array, kind: CardKind): Promise<
 export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<BuildPhashResult> {
   const startedAt = Date.now();
   const publicDir = options.publicDir ?? DEFAULT_PUBLIC_DIR;
+  const cacheDir = options.cacheDir ?? DEFAULT_CACHE_DIR;
   const cards = await readCatalogCards(join(publicDir, CATALOG_PATHS.cards));
+  const artVariants = await readArtVariants(cacheDir, options.onWarning);
   const fetchOptions = {
-    cacheDir: join(options.cacheDir ?? DEFAULT_CACHE_DIR, "cards_small"),
+    cacheDir: join(cacheDir, "cards_small"),
     retries: DOWNLOAD_RETRIES,
     retryDelayMs: options.retryDelayMs ?? DOWNLOAD_RETRY_DELAY_MS,
     timeoutMs: DOWNLOAD_TIMEOUT_MS,
@@ -98,51 +103,68 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
     fetch: options.fetch,
     onWarning: options.onWarning,
   };
+  // 任务 = 每张卡的主图 + art-variants.json 里该卡的每张变体图；变体 404 只跳过该变体
+  const tasks: HashTask[] = cards.flatMap((card) => {
+    const arts = artVariants.get(card.id) ?? [];
+    return [{ card, art: null }, ...arts.map((art) => ({ card, art }))];
+  });
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_CONCURRENCY));
   const log = options.log ?? ((line: string) => console.log(line));
 
   const entries: PhashIndexEntry[] = [];
   const missing: SkippedCard[] = [];
   const transient: SkippedCard[] = [];
-  const stats: BuildPhashStats = { total: cards.length, hashed: 0, fromCache: 0, downloaded: 0, standard: 0, pendulum: 0 };
+  const stats: BuildPhashStats = {
+    total: tasks.length,
+    hashed: 0,
+    fromCache: 0,
+    downloaded: 0,
+    standard: 0,
+    pendulum: 0,
+    variants: 0,
+  };
   let cursor = 0;
   let processed = 0;
 
   const worker = async () => {
-    while (cursor < cards.length) {
-      const card = cards[cursor] as CatalogCardRef;
+    while (cursor < tasks.length) {
+      const task = tasks[cursor] as HashTask;
       cursor += 1;
-      const outcome = await processCard(card, fetchOptions);
+      const outcome = await processImage(task, fetchOptions);
       if (outcome.ok) {
         if (outcome.fromCache) stats.fromCache += 1;
         else stats.downloaded += 1;
         entries.push(outcome.entry);
       } else {
-        (outcome.missing ? missing : transient).push({ id: card.id, error: outcome.error });
+        (outcome.missing ? missing : transient).push({ id: task.card.id, ...(task.art === null ? {} : { art: task.art }), error: outcome.error });
       }
       processed += 1;
-      if (processed % PROGRESS_EVERY === 0 || processed === cards.length) {
+      if (processed % PROGRESS_EVERY === 0 || processed === tasks.length) {
         log(`  已处理 ${formatCount(processed)} / ${formatCount(stats.total)}`);
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, cards.length) }, worker));
+  await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, worker));
 
   // 瞬时故障：不拿一份缺斤短两的索引覆盖旧的
   if (transient.length > 0) {
     throw new Error(
       `${transient.length} 张参考图取不到或解不开，本次不写索引（重跑会从缓存续上）：\n` +
-        transient.slice(0, 20).map((card) => `  ${card.id}：${card.error}`).join("\n"),
+        transient.slice(0, 20).map((card) => `  ${describeTask(card)}：${card.error}`).join("\n"),
     );
   }
-  if (cards.length > 0 && entries.length === 0) {
+  if (tasks.length > 0 && entries.length === 0) {
     throw new Error("一张参考图都没取到，本次不写索引");
   }
 
-  entries.sort((a, b) => a.id - b.id);
+  // 确定性排序：卡号升序，同卡号主条目（无 art）在最前、变体按 image id 升序
+  entries.sort((a, b) => a.id - b.id || (a.art ?? -1) - (b.art ?? -1));
   stats.hashed = entries.length;
   const kinds = new Map(cards.map((card) => [card.id, cardKindOfType(card.type)] as const));
-  for (const entry of entries) stats[entry.kind] += 1;
+  for (const entry of entries) {
+    if (entry.art === undefined) stats[entry.kind] += 1;
+    else stats.variants += 1;
+  }
   const index: PhashIndex = {
     algorithm: PHASH_ALGORITHM,
     reference: { ...REFERENCE_IMAGE },
@@ -158,14 +180,45 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
   const elapsedMs = Date.now() - startedAt;
   await writeAtomically(file, `${JSON.stringify(index)}\n`);
   log(
-    `pHash 索引 ${index.algorithm}：${formatCount(stats.hashed)} / ${formatCount(stats.total)} 张` +
+    `pHash 索引 ${index.algorithm}：${formatCount(stats.hashed)} / ${formatCount(stats.total)} 张图` +
       `（缓存 ${formatCount(stats.fromCache)}，新下载 ${formatCount(stats.downloaded)}），耗时 ${(elapsedMs / 1000).toFixed(1)} 秒`,
   );
-  log(`  标准卡 ${formatCount(stats.standard)}，灵摆卡 ${formatCount(stats.pendulum)}，写到 ${file}`);
+  log(`  标准卡 ${formatCount(stats.standard)}，灵摆卡 ${formatCount(stats.pendulum)}，变体哈希 ${formatCount(stats.variants)} 条，写到 ${file}`);
   if (missing.length > 0) {
-    log(`  没有参考图、已跳过的卡（${missing.length}）：${missing.map((card) => card.id).join(" ")}`);
+    log(`  没有参考图、已跳过的卡（${missing.length}）：${missing.map(describeTask).join(" ")}`);
   }
   return { index, file, missing, stats, elapsedMs };
+}
+
+type HashTask = { card: CatalogCardRef; art: number | null };
+
+function describeTask(task: { id: number; art?: number }): string {
+  return task.art === undefined ? String(task.id) : `${task.id}/${task.art}`;
+}
+
+/** 读 build-cards 写进缓存目录的变体表（卡号 → 变体 image id）；文件缺失时告警并按无变体继续 */
+async function readArtVariants(cacheDir: string, onWarning?: (message: string) => void): Promise<Map<number, number[]>> {
+  const path = join(cacheDir, "art-variants.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(path, "utf8"));
+  } catch (cause) {
+    onWarning?.(`变体表 ${path} 读不到（${describe(cause)}），本次只算主图哈希；先运行 pnpm data:build 生成变体表`);
+    return new Map();
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`变体表 ${path} 不是对象；先运行 pnpm data:build 重新生成`);
+  }
+  const variants = new Map<number, number[]>();
+  for (const [key, value] of Object.entries(parsed)) {
+    const id = Number(key);
+    if (!Number.isInteger(id) || id <= 0 || !Array.isArray(value)) {
+      throw new Error(`变体表 ${path} 的 ${JSON.stringify(key)} 条目不合法；先运行 pnpm data:build 重新生成`);
+    }
+    const arts = value.filter((art): art is number => Number.isInteger(art) && art > 0);
+    if (arts.length > 0) variants.set(id, arts);
+  }
+  return variants;
 }
 
 type CardOutcome =
@@ -173,17 +226,21 @@ type CardOutcome =
   | { ok: false; error: string; /** 参考图确实不存在（404）而不是网络问题 */
     missing: boolean };
 
-async function processCard(
-  card: CatalogCardRef,
+async function processImage(
+  task: HashTask,
   fetchOptions: Parameters<typeof cachedFetchBytes>[1] & { cacheDir: string },
 ): Promise<CardOutcome> {
+  const { card, art } = task;
   const kind = cardKindOfType(card.type);
-  const url = cardImageFallbackUrl(card.id);
-  const location = { cacheDir: fetchOptions.cacheDir, cacheKey: `${card.id}.jpg` };
+  const imageId = art ?? card.id;
+  const url = cardImageFallbackUrl(imageId);
+  const location = { cacheDir: fetchOptions.cacheDir, cacheKey: `${imageId}.jpg` };
   try {
     const fetched = await cachedFetchBytes(url, { ...fetchOptions, cacheKey: location.cacheKey });
     if (!fetched.ok) return { ok: false, error: fetched.error, missing: fetched.status === 404 };
-    return { ok: true, fromCache: fetched.fromCache, entry: { id: card.id, kind, hash: await hashCardImage(fetched.body, kind) } };
+    const entry: PhashIndexEntry = { id: card.id, kind, hash: await hashCardImage(fetched.body, kind) };
+    if (art !== null) entry.art = art;
+    return { ok: true, fromCache: fetched.fromCache, entry };
   } catch (cause) {
     // 图源用 200 回了一张解不开的东西（比如错误页）：不留缓存，否则重跑还是从缓存里读到坏文件
     await dropCached(url, location);
@@ -191,7 +248,8 @@ async function processCard(
   }
 }
 
-/** 自检：条目数、哈希格式、灵摆卡的类别、卡号严格升序。返回发现的问题，空数组表示通过 */
+/** 自检：条目数、哈希格式、类别、（卡号, 变体）非降序——同卡号主条目在最前、变体 image id 严格升序。
+ *  返回发现的问题，空数组表示通过 */
 export function checkPhashIndex(
   index: PhashIndex,
   expected: { count: number; kindOf: (id: number) => CardKind },
@@ -201,12 +259,20 @@ export function checkPhashIndex(
     problems.push(`条目数 ${index.entries.length} 不等于取得参考图的卡片数 ${expected.count}`);
   }
   let previousId = Number.NEGATIVE_INFINITY;
+  let previousArt = Number.NEGATIVE_INFINITY;
   for (const entry of index.entries) {
     if (!isPhash(entry.hash)) problems.push(`${entry.id} 的哈希 ${JSON.stringify(entry.hash)} 不是 16 位十六进制`);
+    if (entry.art !== undefined && (!Number.isInteger(entry.art) || entry.art <= 0)) {
+      problems.push(`${entry.id} 的变体 image id ${JSON.stringify(entry.art)} 不是正整数`);
+    }
     const expectedKind = expected.kindOf(entry.id);
     if (entry.kind !== expectedKind) problems.push(`${entry.id} 的类别是 ${entry.kind}，应为 ${expectedKind}`);
-    if (entry.id <= previousId) problems.push(`卡号没有严格升序：${previousId} 之后出现 ${entry.id}`);
+    const art = entry.art ?? -1; // 主条目排同卡号最前
+    if (entry.id < previousId || (entry.id === previousId && art <= previousArt)) {
+      problems.push(`条目没有按（卡号, 变体）升序：${describeTask({ id: previousId, art: previousArt === -1 ? undefined : previousArt })} 之后出现 ${describeTask(entry)}`);
+    }
     previousId = entry.id;
+    previousArt = art;
   }
   return problems;
 }

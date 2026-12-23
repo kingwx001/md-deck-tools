@@ -25,6 +25,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN pnpm build
+# 数据定时刷新（scripts/data-refresh-loop.mjs）运行所需的第三方依赖闭包（sharp 及其传递依赖）：
+# standalone 追踪不到 scripts 里的 import，先从完整 node_modules 收集成独立目录，runner 阶段合并
+RUN node scripts/collect-runtime-deps.mjs /out/data-deps/node_modules
 
 FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
@@ -44,6 +47,12 @@ COPY --from=build --chown=nextjs:nodejs /app/models ./models
 COPY --from=build --chown=nextjs:nodejs /app/db/migrations ./db/migrations
 # onnxruntime 的 linux 原生库在运行期 dlopen，standalone 追踪覆盖不到，单独补齐 linux/x64 一份
 COPY --from=deps --chown=nextjs:nodejs /app/node_modules/onnxruntime-node/bin/napi-v6/linux/x64 ./node_modules/onnxruntime-node/bin/napi-v6/linux/x64
+# 数据定时刷新：构建脚本源码（scripts 及其引用的 src）与第三方依赖闭包（目录内容合并进 node_modules）
+COPY --from=build --chown=nextjs:nodejs /app/scripts ./scripts
+COPY --from=build --chown=nextjs:nodejs /app/src ./src
+COPY --from=build --chown=nextjs:nodejs /out/data-deps/node_modules ./node_modules
+# 抓取缓存目录（compose 命名卷的挂载点）：预建并赋给运行用户，卷首次挂载时继承该属主
+RUN mkdir -p /app/scripts/.cache && chown nextjs:nodejs /app/scripts/.cache
 
 USER nextjs
 EXPOSE 3000
@@ -51,4 +60,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=5 \
     CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["node", "server.js"]
+# 双进程：数据刷新循环后台跑（失败自愈、下个周期重试），server 用 exec 接管 sh 承接信号
+CMD ["sh", "-c", "node scripts/data-refresh-loop.mjs & exec node server.js"]

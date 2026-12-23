@@ -13,7 +13,14 @@ export type ConfirmOverrides = ReadonlyMap<number, number>;
 
 /** 确认表的一行：聚合卡行（含份数）或待处理的候选 / 未识别格 */
 export type ConfirmRow =
-  | { kind: "card"; cardId: number; count: number; picked: boolean }
+  | {
+      kind: "card";
+      cardId: number;
+      /** 行内首个非空的变体卡图 id（异画 / 出框），全主图或来自手选时为 null；仅用于展示 */
+      artId: number | null;
+      count: number;
+      picked: boolean;
+    }
   | { kind: "candidates"; cellIndex: number; candidates: MatchCandidate[] }
   | { kind: "unrecognized"; cellIndex: number };
 
@@ -37,22 +44,25 @@ export type ConfirmTable = {
 /**
  * 把一格并入卡行：已有行份数 +1 且保持首次出现顺序，新卡号追加在扫描位置。
  * picked 标记「该行有用户手选的格」——界面据此区分手选徽标与机器确认徽标。
+ * artId 取行内首个非空值（异画 / 出框展示用），手选格只记卡号、不携带 artId。
  */
 function mergeCard(
   rows: ConfirmRow[],
   byCard: Map<number, number>,
   cardId: number,
+  artId: number | null,
   picked: boolean,
 ): void {
   const at = byCard.get(cardId);
   if (at === undefined) {
     byCard.set(cardId, rows.length);
-    rows.push({ kind: "card", cardId, count: 1, picked });
+    rows.push({ kind: "card", cardId, artId, count: 1, picked });
     return;
   }
   const row = rows[at];
   if (row.kind !== "card") throw new Error(`行 ${at} 应是聚合卡行，实际 ${row.kind}`);
   row.count += 1;
+  if (row.artId === null) row.artId = artId;
   row.picked = row.picked || picked;
 }
 
@@ -67,10 +77,10 @@ function buildZone(zone: ZoneId, deck: RecognizedDeck, overrides: ConfirmOverrid
     const pickedCardId = overrides.get(cellIndex);
     if (pickedCardId !== undefined) {
       assigned += 1;
-      mergeCard(rows, byCard, pickedCardId, true);
+      mergeCard(rows, byCard, pickedCardId, null, true);
     } else if (cell.result.tier === "confirmed") {
       assigned += 1;
-      mergeCard(rows, byCard, cell.result.cardId, false);
+      mergeCard(rows, byCard, cell.result.cardId, cell.result.artId, false);
     } else if (cell.result.tier === "candidates") {
       rows.push({ kind: "candidates", cellIndex, candidates: cell.result.candidates });
     } else {

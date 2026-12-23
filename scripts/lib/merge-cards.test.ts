@@ -14,9 +14,9 @@ import {
 
 const BLUE_EYES = 89631139;
 
-/** 一条 YGOPRODeck 记录；不给 konami_id 时取卡号的个位，测试里够用 */
+/** 一条 YGOPRODeck 记录；不给 konami_id 时取卡号的个位，测试里够用。card_images 默认只有主图 */
 function ygoprodeckCard(id: number, name: string, extra: Record<string, unknown> = {}) {
-  return { id, name, type: "Effect Monster", misc_info: [{ konami_id: id % 10 }], ...extra };
+  return { id, name, type: "Effect Monster", misc_info: [{ konami_id: id % 10 }], card_images: [{ id }], ...extra };
 }
 
 /** 一条 MD 整包记录 */
@@ -91,7 +91,7 @@ test("按规范化英文名连接 MD 整包：稀有度、简中名、卡文进�
   assert.equal(cards.length, 6);
   // 卡号唯一，按 id 升序
   assert.deepEqual(cards.map((card) => card.id), [20000002, 20000003, 20000004, 20000005, 20000006, BLUE_EYES]);
-  assert.deepEqual(report.stats, { cardCount: 6, mdCardCount: 4, extraCardCount: 1, banlistEntries: 2 });
+  assert.deepEqual(report.stats, { cardCount: 6, mdCardCount: 4, extraCardCount: 1, banlistEntries: 2, variantCardCount: 0 });
   assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 5, banlist: 4 });
 
   // MD 主条目的简中卡文按卡号升序落键；没连到 MD（20000005）或缺 sc_text（20000002）的卡不出现
@@ -116,6 +116,42 @@ test("卡面数值：每个卡号一条 7 元组（种族 / 属性 / 等级 / �
   assert.deepEqual(cardStats["20000003"], [null, null, null, null, null, null, null]);
   assert.deepEqual(cardStats["20000004"], [null, null, null, null, null, null, null]);
   assert.equal(Object.keys(cardStats).length, 6);
+});
+
+test("变体卡图：card_images 里除主卡号外的 image id 升序去重进 artVariants；缺失或非数组记缺失字段；重复卡号保留第一条", () => {
+  const { artVariants, report } = mergeCards({
+    ygoprodeck: {
+      data: [
+        // 异画卡：主图 + 两张异画（乱序 + 重复），arts 应升序去重且不含主卡号
+        ygoprodeckCard(14558127, "Ash Blossom & Joyous Spring", {
+          card_images: [{ id: 14558128 }, { id: 14558127 }, { id: 14558128 }, { id: 14558129 }],
+        }),
+        // 只有主图：不进 artVariants
+        ygoprodeckCard(2, "Plain"),
+        // 无 card_images：记缺失字段，不进 artVariants
+        ygoprodeckCard(3, "No Images", { card_images: undefined }),
+        // card_images 不是数组：记缺失字段
+        ygoprodeckCard(4, "Bad Images", { card_images: "nope" }),
+        // 非法条目（非对象 / 卡号非法）静默跳过，合法变体仍保留
+        ygoprodeckCard(5, "Partially Bad", { card_images: [{ id: 51 }, "junk", { id: "x" }, { image_url: "y" }] }),
+        // 卡号重复：artVariants 与卡片库一致保留第一条的变体
+        ygoprodeckCard(6, "Dup First", { card_images: [{ id: 61 }] }),
+        ygoprodeckCard(6, "Dup Second", { card_images: [{ id: 62 }] }),
+      ],
+    },
+    masterDuelRaw: [],
+    banlist: { date: "2026-12-04", regulation: {} },
+  });
+
+  assert.deepEqual(artVariants, {
+    "14558127": [14558128, 14558129],
+    "5": [51],
+    "6": [61],
+  });
+  // 键按卡号升序落序（数值序，不是字典序）
+  assert.deepEqual(Object.keys(artVariants), ["5", "6", "14558127"]);
+  assert.equal(report.stats.variantCardCount, 3);
+  assert.equal(report.missingOptionalFields["ygoprodeck.card_images"], 2);
 });
 
 test("卡面数值：卡号重复的第二条记录不进字典；未通过校验的记录（卡号缺失被跳过）也不进", () => {

@@ -69,6 +69,7 @@ test("compileIndex：standard 段在前保序分区，hex 拆高低两字", () =
   assert.equal(index.entryCount, 4);
   assert.equal(index.standardEnd, 2, "standard 条目应排在前段且段内保序");
   assert.deepEqual(index.ids, [1001, 1003, 1002, 1004]);
+  assert.deepEqual(index.arts, [null, null, null, null], "无 art 字段的条目展开为 null");
   // 16 位 hex 按位权拆成两个 32 位字，每条目 [低字, 高字]：低字 = 后 8 位 hex
   assert.deepEqual(Array.from(index.words), [
     1, 0, // 1001：bit0 → 低字
@@ -99,14 +100,34 @@ test("compileIndex 防御：算法 / 裁剪比例 / 条目形状逐一拒收", (
   assert.throws(() => compileIndex("nope"), /不是对象/, "非对象输入应拒收");
 });
 
+test("compileIndex：变体条目的 art 进 arts 平行数组，非法 art 拒收", () => {
+  const index = compileIndex(
+    fixtureIndex([
+      { id: 14558127, kind: "standard", hash: QUERY },
+      { id: 14558127, art: 14558128, kind: "standard", hash: hashWithBits([0]) },
+      { id: 1002, kind: "pendulum", hash: hashWithBits([32]) },
+    ]),
+  );
+  assert.deepEqual(index.ids, [14558127, 14558127, 1002]);
+  assert.deepEqual(index.arts, [null, 14558128, null], "art 与 ids 平行，主图条目为 null");
+  assert.equal(index.standardEnd, 2);
+  for (const bad of [0, -5, 1.5, "14558128"]) {
+    assert.throws(
+      () => compileIndex(fixtureIndex([{ id: 1, art: bad, kind: "standard", hash: QUERY }])),
+      /变体/,
+      `art=${String(bad)} 应拒收`,
+    );
+  }
+});
+
 test("matchHash 分档：0/10 确定、11/16 候选、17 未识别（闭边界）", () => {
   const single = (hash: string) => compileIndex(fixtureIndex([{ id: 3001, kind: "standard", hash }]));
-  assert.deepEqual(matchHash(single(QUERY), QUERY), { tier: "confirmed", cardId: 3001, distance: 0 });
-  assert.deepEqual(matchHash(single(hashWithBits(range(0, 9))), QUERY), { tier: "confirmed", cardId: 3001, distance: 10 });
+  assert.deepEqual(matchHash(single(QUERY), QUERY), { tier: "confirmed", cardId: 3001, artId: null, distance: 0 });
+  assert.deepEqual(matchHash(single(hashWithBits(range(0, 9))), QUERY), { tier: "confirmed", cardId: 3001, artId: null, distance: 10 });
 
   const eleven = matchHash(single(hashWithBits(range(0, 10))), QUERY);
   assert.ok(eleven.tier === "candidates", "距离 11 应为候选档");
-  assert.deepEqual(eleven.candidates, [{ cardId: 3001, distance: 11 }]);
+  assert.deepEqual(eleven.candidates, [{ cardId: 3001, artId: null, distance: 11 }]);
   assert.equal(eleven.bestDistance, 11);
 
   const sixteen = matchHash(single(hashWithBits(range(0, 15))), QUERY);
@@ -115,6 +136,38 @@ test("matchHash 分档：0/10 确定、11/16 候选、17 未识别（闭边界�
   assert.deepEqual(matchHash(single(hashWithBits(range(0, 16))), QUERY), { tier: "unrecognized", bestDistance: 17 });
 
   assert.throws(() => matchHash(single(QUERY), "nothex-nothex-"), /哈希/, "非法查询哈希应拒收");
+});
+
+test("matchHash 确认档带 artId：最近的条目是变体时确认到该变体", () => {
+  const index = compileIndex(
+    fixtureIndex([
+      { id: 14558127, kind: "standard", hash: hashWithBits(range(0, 8)) },
+      { id: 14558127, art: 14558128, kind: "standard", hash: hashWithBits(range(0, 5)) },
+    ]),
+  );
+  assert.deepEqual(matchHash(index, QUERY), {
+    tier: "confirmed",
+    cardId: 14558127,
+    artId: 14558128,
+    distance: 6,
+  });
+});
+
+test("matchHash 候选去重：同卡主图与变体同带只留距离最小的一条，artId 随之", () => {
+  const index = compileIndex(
+    fixtureIndex([
+      { id: 14558127, kind: "standard", hash: hashWithBits(range(0, 12)) },
+      { id: 14558127, art: 14558128, kind: "standard", hash: hashWithBits(range(0, 10)) },
+      { id: 14558127, art: 14558129, kind: "standard", hash: hashWithBits(range(2, 13)) },
+      { id: 2002, kind: "standard", hash: hashWithBits(range(0, 10)) },
+    ]),
+  );
+  const result = matchHash(index, QUERY);
+  assert.ok(result.tier === "candidates", "最小距离 11 越过确认线 10，应为候选档");
+  assert.deepEqual(result.candidates, [
+    { cardId: 14558127, artId: 14558128, distance: 11 },
+    { cardId: 2002, artId: null, distance: 11 },
+  ], "同卡三条只留距离最小的变体条目，同距离按条目顺序稳定排序");
 });
 
 test("matchHash 候选：按距离升序、最多 5 条、距离与 hammingDistance 一致", () => {
@@ -155,10 +208,10 @@ test("matchHash range：限定灵摆段检索（灵摆双裁剪的基础）", ()
       { id: 1004, kind: "pendulum", hash: hashWithBits([0, 62]) },
     ]),
   );
-  assert.deepEqual(matchHash(index, hashWithBits([62])), { tier: "confirmed", cardId: 1003, distance: 0 });
+  assert.deepEqual(matchHash(index, hashWithBits([62])), { tier: "confirmed", cardId: 1003, artId: null, distance: 0 });
   assert.deepEqual(
     matchHash(index, hashWithBits([62]), { start: index.standardEnd, end: index.entryCount }),
-    { tier: "confirmed", cardId: 1004, distance: 1 },
+    { tier: "confirmed", cardId: 1004, artId: null, distance: 1 },
     "限定灵摆段后应命中灵摆条目而不是标准段",
   );
 });

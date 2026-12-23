@@ -261,6 +261,7 @@ export const strings = {
     detailShow: "查看卡详情",
     detailClose: "关闭卡详情",
     detailCandidatesTitle: "候选匹配",
+    detailAltArt: "异画卡图",
     detailBanForbidden: "Master Duel 当前禁止此卡，请核对识别是否正确",
     detailBanLimited: "限用：一副卡组最多放 1 张",
     detailBanSemiLimited: "准限制：一副卡组最多放 2 张",

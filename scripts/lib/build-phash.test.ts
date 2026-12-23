@@ -168,7 +168,7 @@ test("写出索引：带算法标识与两套裁剪比例，条目按卡号升�
       assert.ok(isPhash(entry.hash), `${entry.id}：${entry.hash}`);
       assert.equal(entry.kind, kindOfCards(CARDS)(entry.id));
     }
-    assert.deepEqual(stats, { total: 5, hashed: 5, fromCache: 0, downloaded: 5, standard: 3, pendulum: 2 });
+    assert.deepEqual(stats, { total: 5, hashed: 5, fromCache: 0, downloaded: 5, standard: 3, pendulum: 2, variants: 0 });
     assert.deepEqual(checkPhashIndex(index, { count: 5, kindOf: kindOfCards(CARDS) }), []);
 
     // 文件内容就是索引的紧凑 JSON 加一个换行，没有时间戳
@@ -176,10 +176,10 @@ test("写出索引：带算法标识与两套裁剪比例，条目按卡号升�
     // 报告（每行原文比对：lines 是数组，includes 比的是整行）
     assert.ok(elapsedMs >= 0);
     assert.ok(
-      lines.includes(`pHash 索引 dct64-crop1：5 / 5 张（缓存 0，新下载 5），耗时 ${(elapsedMs / 1000).toFixed(1)} 秒`),
+      lines.includes(`pHash 索引 dct64-crop1：5 / 5 张图（缓存 0，新下载 5），耗时 ${(elapsedMs / 1000).toFixed(1)} 秒`),
       lines.join("\n"),
     );
-    assert.ok(lines.includes(`  标准卡 3，灵摆卡 2，写到 ${file}`), lines.join("\n"));
+    assert.ok(lines.includes(`  标准卡 3，灵摆卡 2，变体哈希 0 条，写到 ${file}`), lines.join("\n"));
     assert.ok(lines.includes("  已处理 5 / 5"), lines.join("\n"));
     // 每张图只请求了一次，地址是备用图源（请求顺序跟着卡片库，不要求升序，所以比对象）
     assert.deepEqual(
@@ -208,7 +208,7 @@ test("参考图 404 的卡跳过并在报告里列出，不重试；重跑时走
     );
     assert.equal(first.requests.get(imageUrl(368382)), 1);
     assert.ok(firstResult.lines.includes("  没有参考图、已跳过的卡（1）：368382"), firstResult.lines.join("\n"));
-    assert.ok(firstResult.lines.includes(`  标准卡 3，灵摆卡 1，写到 ${indexPath(workspace.publicDir)}`), firstResult.lines.join("\n"));
+    assert.ok(firstResult.lines.includes(`  标准卡 3，灵摆卡 1，变体哈希 0 条，写到 ${indexPath(workspace.publicDir)}`), firstResult.lines.join("\n"));
     const bytes = await readFile(indexPath(workspace.publicDir));
 
     // 404 没进缓存，所以只有它会再请求一次
@@ -224,11 +224,107 @@ test("参考图 404 的卡跳过并在报告里列出，不重试；重跑时走
     const thirdResult = await build(workspace, refreshed.fetch, { refresh: true });
     assert.equal(refreshed.requests.size, 5);
     assert.equal(refreshed.requests.get(imageUrl(20000004)), DOWNLOAD_RETRIES + 1);
-    assert.equal(thirdResult.warnings.length, 1);
-    const warning = thirdResult.warnings[0] ?? "";
+    // 两条告警：变体表缺失（本用例没写 art-variants.json）+ 503 回退旧缓存
+    assert.equal(thirdResult.warnings.length, 2);
+    assert.ok(thirdResult.warnings.some((message) => /变体表 .*art-variants\.json 读不到/.test(message)), thirdResult.warnings.join("\n"));
+    const warning = thirdResult.warnings.find((message) => message.includes("改用 ")) ?? "";
     assert.ok(warning.startsWith(`抓取 ${imageUrl(20000004)} 失败（HTTP 503），改用 `), warning);
     assert.ok(warning.endsWith(` 的旧缓存 ${join(workspace.cacheDir, "cards_small", "20000004.jpg")}`), warning);
     assert.deepEqual(await readFile(indexPath(workspace.publicDir)), bytes);
+  });
+});
+
+test("变体参考图：变体表里的每张变体加算一条带 art 的条目，（卡号, 变体）升序；变体 404 只跳过该变体；变体表缺失时告警按无变体继续", async (context) => {
+  await withWorkspace(context, CARDS, async (workspace) => {
+    // 变体表：89631139 两张异画、20000004 一张；89631140 与 20000005 的图不存在（404）
+    await mkdir(workspace.cacheDir, { recursive: true });
+    await writeFile(
+      join(workspace.cacheDir, "art-variants.json"),
+      JSON.stringify({ "89631139": [89631140, 89631141], "20000004": [20000005] }),
+      "utf8",
+    );
+    const images = new Map(await renderAll(CARDS));
+    images.set(89631141, await renderCard(99));
+    const routes = new Map<number, (attempt: number) => number>([[89631140, () => 404], [20000005, () => 404]]);
+    const stub = stubFetch(images, routes);
+    const { index, missing, stats, lines } = await build(workspace, stub.fetch);
+
+    // 主条目在前、变体按 image id 升序；变体条目的 kind 沿用主卡
+    assert.deepEqual(
+      index.entries.map((entry) => [entry.id, entry.art ?? null]),
+      [
+        [41546, null],
+        [368382, null],
+        [20000004, null],
+        [71808988, null],
+        [89631139, null],
+        [89631139, 89631141],
+      ],
+    );
+    const variantEntry = index.entries[5] ?? {};
+    assert.equal(variantEntry.kind, "standard");
+    assert.ok(isPhash(variantEntry.hash ?? ""));
+    assert.notEqual(variantEntry.hash, index.entries[4]?.hash);
+    assert.deepEqual(checkPhashIndex(index, { count: 6, kindOf: kindOfCards(CARDS) }), []);
+
+    // 404 的变体只跳过自己，报告里带 image id
+    assert.deepEqual(
+      missing.map((card) => [card.id, card.art ?? null]),
+      [
+        [89631139, 89631140],
+        [20000004, 20000005],
+      ],
+    );
+    assert.deepEqual(stats, { total: 8, hashed: 6, fromCache: 0, downloaded: 6, standard: 3, pendulum: 2, variants: 1 });
+    assert.ok(lines.some((line) => /pHash 索引 dct64-crop1：6 \/ 8 张图（缓存 0，新下载 6）/.test(line)), lines.join("\n"));
+    assert.ok(lines.includes("  没有参考图、已跳过的卡（2）：89631139/89631140 20000004/20000005"), lines.join("\n"));
+
+    // 变体瞬时故障 → 整个构建失败，不写索引；错误里带 卡号/变体 image id。
+    // 换一个新的缓存目录，并把变体表放进去（否则会按无变体继续，也就不会有失败）
+    const cacheBroken = join(workspace.dir, "cache-broken");
+    await mkdir(cacheBroken, { recursive: true });
+    await writeFile(
+      join(cacheBroken, "art-variants.json"),
+      JSON.stringify({ "89631139": [89631140, 89631141], "20000004": [20000005] }),
+      "utf8",
+    );
+    const brokenVariant = stubFetch(
+      images,
+      new Map([[89631141, () => 500], [89631140, () => 404], [20000005, () => 404]]),
+    );
+    await assert.rejects(
+      build({ publicDir: workspace.publicDir, cacheDir: cacheBroken }, brokenVariant.fetch),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /1 张参考图取不到或解不开，本次不写索引/);
+        assert.match(error.message, /89631139\/89631141：抓取 .*cards_small\/89631141\.jpg 失败（HTTP 500）/);
+        return true;
+      },
+    );
+
+    // 变体表缺失：告警并按无变体继续，只算主图
+    const noTableDir = join(workspace.dir, "cache-no-table");
+    await mkdir(noTableDir, { recursive: true });
+    const noTable = stubFetch(images, routes);
+    const noTableResult = await build({ publicDir: workspace.publicDir, cacheDir: noTableDir }, noTable.fetch);
+    assert.equal(noTableResult.index.entries.length, 5);
+    assert.equal(noTableResult.index.entries.filter((entry) => entry.art !== undefined).length, 0);
+    assert.equal(noTableResult.warnings.length, 1);
+    assert.match(noTableResult.warnings[0] ?? "", /变体表 .*art-variants\.json 读不到/);
+  });
+});
+
+test("变体表内容非法时带路径报错", async (context) => {
+  await withWorkspace(context, CARDS, async (workspace) => {
+    await mkdir(workspace.cacheDir, { recursive: true });
+    await writeFile(join(workspace.cacheDir, "art-variants.json"), JSON.stringify(["not an object"]), "utf8");
+    const offline = (async () => {
+      throw new Error("不应发起请求");
+    }) as typeof fetch;
+    await assert.rejects(
+      build(workspace, offline),
+      /变体表 .*\/art-variants\.json 不是对象；先运行 pnpm data:build 重新生成$/,
+    );
   });
 });
 
@@ -349,16 +445,53 @@ test("自检能发现条目数、哈希格式、灵摆类别与卡号顺序的�
       { id: 41546, kind: "standard", hash: "FFFFFFFFFFFFFFFF" },
     ],
   };
-  assert.deepEqual(checkPhashIndex(broken, { count: 3, kindOf }), [
-    "条目数 2 不等于取得参考图的卡片数 3",
-    `89631139 的哈希 "xyz" 不是 16 位十六进制`,
-    `41546 的哈希 "FFFFFFFFFFFFFFFF" 不是 16 位十六进制`,
-    "41546 的类别是 standard，应为 pendulum",
-    "卡号没有严格升序：89631139 之后出现 41546",
-  ]);
+    assert.deepEqual(checkPhashIndex(broken, { count: 3, kindOf }), [
+      "条目数 2 不等于取得参考图的卡片数 3",
+      `89631139 的哈希 "xyz" 不是 16 位十六进制`,
+      `41546 的哈希 "FFFFFFFFFFFFFFFF" 不是 16 位十六进制`,
+      "41546 的类别是 standard，应为 pendulum",
+      "条目没有按（卡号, 变体）升序：89631139 之后出现 41546",
+    ]);
   assert.deepEqual(
     checkPhashIndex({ ...good, entries: [good.entries[0]!, good.entries[0]!] }, { count: 2, kindOf }),
-    ["卡号没有严格升序：41546 之后出现 41546"],
+    ["条目没有按（卡号, 变体）升序：41546 之后出现 41546"],
+  );
+  // 同卡号的变体：主条目必须最前，变体 image id 严格升序
+  const variants: PhashIndex = {
+    ...good,
+    entries: [
+      { id: 41546, kind: "pendulum", hash: "3333333333333333" },
+      { id: 89631139, kind: "standard", hash: "0000000000000000" },
+      { id: 89631139, art: 89631140, kind: "standard", hash: "1111111111111111" },
+      { id: 89631139, art: 89631141, kind: "standard", hash: "2222222222222222" },
+    ],
+  };
+  assert.deepEqual(checkPhashIndex(variants, { count: 4, kindOf }), []);
+  const unsortedVariants: PhashIndex = {
+    ...variants,
+    entries: [
+      { id: 89631139, art: 89631141, kind: "standard", hash: "1111111111111111" },
+      { id: 89631139, art: 89631140, kind: "standard", hash: "2222222222222222" },
+    ],
+  };
+  assert.deepEqual(checkPhashIndex(unsortedVariants, { count: 2, kindOf }), [
+    "条目没有按（卡号, 变体）升序：89631139/89631141 之后出现 89631139/89631140",
+  ]);
+  // 主条目排在变体后面也不合格
+  const mainAfterVariant: PhashIndex = {
+    ...variants,
+    entries: [
+      { id: 89631139, art: 89631140, kind: "standard", hash: "1111111111111111" },
+      { id: 89631139, kind: "standard", hash: "0000000000000000" },
+    ],
+  };
+  assert.deepEqual(checkPhashIndex(mainAfterVariant, { count: 2, kindOf }), [
+    "条目没有按（卡号, 变体）升序：89631139/89631140 之后出现 89631139",
+  ]);
+  // 非法 art 值
+  assert.deepEqual(
+    checkPhashIndex({ ...variants, entries: [{ id: 89631139, art: -1, kind: "standard", hash: "0000000000000000" }] }, { count: 1, kindOf }),
+    ["89631139 的变体 image id -1 不是正整数"],
   );
 });
 
@@ -398,8 +531,8 @@ test("命令行：成功时退出码 0；失败时退出码 1 且索引不变；
 
     const ok = run({});
     assert.equal(ok.status, 0, ok.stderr);
-    assert.match(ok.stdout, /pHash 索引 dct64-crop1：5 \/ 5 张（缓存 5，新下载 0），耗时 \d+(\.\d+)? 秒/);
-    assert.ok(ok.stdout.includes(`  标准卡 3，灵摆卡 2，写到 ${indexPath(workspace.publicDir)}`), ok.stdout);
+    assert.match(ok.stdout, /pHash 索引 dct64-crop1：5 \/ 5 张图（缓存 5，新下载 0），耗时 \d+(\.\d+)? 秒/);
+    assert.ok(ok.stdout.includes(`  标准卡 3，灵摆卡 2，变体哈希 0 条，写到 ${indexPath(workspace.publicDir)}`), ok.stdout);
     const bytes = await readFile(indexPath(workspace.publicDir));
 
     // 卡片库没了

@@ -30,6 +30,9 @@ export const REFERENCE_IMAGE = { source: "ygoprodeck-cards_small", width: 268, h
 export type PhashIndexEntry = {
   /** 卡号 */
   id: number;
+  /** MD 异画 / 出框卡的变体卡图 image id（ygoprodeck card_images，与 MDM konamiID 一致）；
+   *  主图条目没有此字段；同一卡号可有多条变体条目 */
+  art?: number;
   kind: CardKind;
   /** 16 位小写十六进制的 pHash */
   hash: string;
@@ -40,7 +43,7 @@ export type PhashIndex = {
   algorithm: string;
   reference: { source: string; width: number; height: number };
   crops: Record<CardKind, CropRect>;
-  /** 按卡号升序；取不到参考图的卡不在其中 */
+  /** 按（卡号, 变体）升序：主条目在前、变体按 image id 升序；取不到参考图的图不在其中 */
   entries: PhashIndexEntry[];
 };
 

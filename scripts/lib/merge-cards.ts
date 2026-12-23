@@ -114,7 +114,7 @@ export type MergeReport = {
   /** 各数据源读到的记录数 */
   sourceCounts: { ygoprodeck: number; masterDuel: number; banlist: number };
   /** 产物统计 */
-  stats: { cardCount: number; mdCardCount: number; extraCardCount: number; banlistEntries: number };
+  stats: { cardCount: number; mdCardCount: number; extraCardCount: number; banlistEntries: number; variantCardCount: number };
   /** 缺卡号或英文名、无法进入卡片库的记录 */
   skippedRecords: Array<{ source: "ygoprodeck" | "master-duel"; index: number; reason: string }>;
   /** 缺少可选字段的记录数，按字段统计 */
@@ -147,6 +147,9 @@ export type MergeResult = {
   texts: Record<string, string>;
   /** 卡号 → 卡面数值（种族 / 属性 / 等级 / 攻守 / 连接 / 刻度），按卡号升序落键 */
   cardStats: Record<string, CatalogCardStats>;
+  /** 卡号 → 变体卡图 image id（ygoprodeck card_images 里除主卡号外的图，含异画 / 出框；升序），按卡号升序落键。
+   *  build-phash 据此给每张卡加算变体参考哈希；数据自身不进公共产物，写入抓取缓存目录 */
+  artVariants: Record<string, number[]>;
   report: MergeReport;
 };
 
@@ -157,6 +160,8 @@ type YgoprodeckCard = {
   frameType: string;
   konamiId: string | null;
   stats: CatalogCardStats;
+  /** card_images 里除主卡号外的 image id（升序去重），MD 异画 / 出框卡的参考图来源 */
+  arts: number[];
 };
 type MasterDuelEntry = {
   title: string;
@@ -171,7 +176,7 @@ type BanlistVector = { date: string; regulation: Record<string, unknown> };
 export function mergeCards(input: MergeCardsInput): MergeResult {
   const report: MergeReport = {
     sourceCounts: { ygoprodeck: 0, masterDuel: 0, banlist: 0 },
-    stats: { cardCount: 0, mdCardCount: 0, extraCardCount: 0, banlistEntries: 0 },
+    stats: { cardCount: 0, mdCardCount: 0, extraCardCount: 0, banlistEntries: 0, variantCardCount: 0 },
     skippedRecords: [],
     missingOptionalFields: {},
     duplicateCardIds: [],
@@ -315,7 +320,16 @@ export function mergeCards(input: MergeCardsInput): MergeResult {
     cardStats[key] = record.stats;
   }
 
-  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, texts, cardStats, report };
+  // 6. 变体卡图：仅保留进卡片库的卡的变体（重复卡号只保留第一条，与卡片库一致），按卡号升序落键
+  const artVariants: Record<string, number[]> = {};
+  for (const record of source) {
+    const key = String(record.id);
+    if (!cards.has(record.id) || key in artVariants || record.arts.length === 0) continue;
+    artVariants[key] = record.arts;
+  }
+  report.stats.variantCardCount = Object.keys(artVariants).length;
+
+  return { cards: sorted, banlist: { source: BANLIST_SOURCE, date: vector.date, limits }, texts, cardStats, artVariants, report };
 }
 
 /** 版本号：卡片库、禁限表与卡面数值的内容哈希；生成时间不参与，所以同样的输入总是得到同样的版本号 */
@@ -353,6 +367,7 @@ function parseYgoprodeck(value: unknown, report: MergeReport): YgoprodeckCard[] 
     if (konamiId === null) countMissing(report, "ygoprodeck.konami_id");
     const race = asName(record.race);
     if (race === null) countMissing(report, "ygoprodeck.race");
+    const arts = parseArtVariants(record.card_images, id, report);
     cards.push({
       id,
       name,
@@ -368,9 +383,26 @@ function parseYgoprodeck(value: unknown, report: MergeReport): YgoprodeckCard[] 
         asNumber(record.linkval),
         asNumber(record.scale),
       ],
+      arts,
     });
   });
   return cards;
+}
+
+/** card_images 里除主卡号外的 image id（升序去重），即 MD 异画 / 出框卡的参考图 id。
+ *  card_images 缺失或不是数组时记缺失字段并视为无变体；单个变体条目结构非法则静默跳过 */
+function parseArtVariants(value: unknown, mainId: number, report: MergeReport): number[] {
+  if (!Array.isArray(value)) {
+    countMissing(report, "ygoprodeck.card_images");
+    return [];
+  }
+  const set = new Set<number>();
+  for (const element of value) {
+    const record = asRecord(element);
+    const id = record ? asPasscode(record.id) : null;
+    if (id !== null && id !== mainId) set.add(id);
+  }
+  return [...set].sort((a, b) => a - b);
 }
 
 function parseMasterDuel(value: unknown, report: MergeReport): MasterDuelEntry[] {

@@ -155,7 +155,7 @@ function ConfirmRowItem({
       <li>
         <button
           type="button"
-          onClick={() => onSelect({ cardId: row.cardId })}
+          onClick={() => onSelect({ cardId: row.cardId, artId: row.artId })}
           aria-pressed={isSelected}
           className={
             "flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left outline-accent transition-colors " +
@@ -163,7 +163,7 @@ function ConfirmRowItem({
           }
         >
           <div className="w-[62px] shrink-0">
-            <CardImage cardId={row.cardId} alt={strings.card.imageAlt(name)} size="thumb" />
+            <CardImage cardId={row.cardId} artId={row.artId} alt={strings.card.imageAlt(name)} size="thumb" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-ink">{name}</p>
@@ -191,7 +191,12 @@ function ConfirmRowItem({
         <button
           type="button"
           onClick={() =>
-            onSelect({ cardId: row.candidates[0].cardId, cellIndex: row.cellIndex, candidates: row.candidates })
+            onSelect({
+              cardId: row.candidates[0].cardId,
+              artId: row.candidates[0].artId,
+              cellIndex: row.cellIndex,
+              candidates: row.candidates,
+            })
           }
           aria-pressed={isSelected}
           className="flex w-full items-center gap-2 text-left outline-accent"
@@ -212,7 +217,7 @@ function ConfirmRowItem({
                 onClick={() => onPick(row.cellIndex, candidate.cardId)}
                 className="w-[62px] rounded-lg border border-line bg-surface p-1 outline-accent transition-colors hover:border-accent"
               >
-                <CardImage cardId={candidate.cardId} alt={strings.card.imageAlt(name)} size="thumb" />
+                <CardImage cardId={candidate.cardId} artId={candidate.artId} alt={strings.card.imageAlt(name)} size="thumb" />
               </button>
             );
           })}

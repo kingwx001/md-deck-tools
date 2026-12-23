@@ -22,10 +22,15 @@ export const CANDIDATE_DISTANCE_MAX = 16;
 /** 候选档最多带出的条数 */
 export const CANDIDATE_LIMIT = 5;
 
-export type MatchCandidate = { cardId: number; distance: number };
+export type MatchCandidate = {
+  cardId: number;
+  distance: number;
+  /** 命中的变体卡图 image id（异画 / 出框）；主图条目为 null */
+  artId: number | null;
+};
 
 export type MatchResult =
-  | { tier: "confirmed"; cardId: number; distance: number }
+  | { tier: "confirmed"; cardId: number; distance: number; artId: number | null }
   | { tier: "candidates"; candidates: MatchCandidate[]; bestDistance: number }
   | { tier: "unrecognized"; bestDistance: number };
 
@@ -34,6 +39,8 @@ export type MatchIndex = {
   entryCount: number;
   /** 卡号，按分区后的条目顺序 */
   ids: number[];
+  /** 变体卡图 image id（异画 / 出框），主图条目为 null；与 ids 平行 */
+  arts: (number | null)[];
   words: Uint32Array;
   /** ids[0, standardEnd) 是标准卡条目，[standardEnd, entryCount) 是灵摆条目 */
   standardEnd: number;
@@ -70,13 +77,20 @@ export function compileIndex(value: unknown): MatchIndex {
   const entries = value.entries;
   if (!Array.isArray(entries)) throw new Error("phash 索引缺少 entries 数组");
   if (entries.length === 0) throw new Error("phash 索引没有任何条目");
-  const parsed: { id: number; kind: CardKind; hash: string }[] = [];
+  const parsed: { id: number; art: number | null; kind: CardKind; hash: string }[] = [];
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (!isRecord(entry)) throw new Error(`entries[${i}] 不是对象`);
-    const { id, kind, hash } = entry;
+    const { id, art, kind, hash } = entry;
     if (typeof id !== "number" || !Number.isInteger(id) || id < 0) {
       throw new Error(`entries[${i}] 的 id 非法：${String(id)}`);
+    }
+    let artId: number | null = null;
+    if (art !== undefined) {
+      if (typeof art !== "number" || !Number.isInteger(art) || art <= 0) {
+        throw new Error(`entries[${i}] 的变体 image id 非法：${String(art)}`);
+      }
+      artId = art;
     }
     if (kind !== "standard" && kind !== "pendulum") {
       throw new Error(`entries[${i}] 的 kind 非法：${String(kind)}`);
@@ -84,20 +98,22 @@ export function compileIndex(value: unknown): MatchIndex {
     if (typeof hash !== "string" || !isPhash(hash)) {
       throw new Error(`entries[${i}] 的 hash 不是 16 位十六进制：${String(hash)}`);
     }
-    parsed.push({ id, kind, hash });
+    parsed.push({ id, art: artId, kind, hash });
   }
   const standard = parsed.filter((entry) => entry.kind === "standard");
   const pendulum = parsed.filter((entry) => entry.kind === "pendulum");
   const ordered = [...standard, ...pendulum];
   const words = new Uint32Array(ordered.length * 2);
   const ids: number[] = [];
+  const arts: (number | null)[] = [];
   for (const [pos, entry] of ordered.entries()) {
     ids.push(entry.id);
+    arts.push(entry.art);
     const [low, high] = wordsFromHex(entry.hash);
     words[pos * 2] = low;
     words[pos * 2 + 1] = high;
   }
-  return { entryCount: ordered.length, ids, words, standardEnd: standard.length };
+  return { entryCount: ordered.length, ids, arts, words, standardEnd: standard.length };
 }
 
 function popcount(x: number): number {
@@ -134,15 +150,33 @@ function scan(index: MatchIndex, query: [number, number], start: number, end: nu
 
 function toResult(index: MatchIndex, scanResult: Scan): MatchResult {
   if (scanResult.bestPos >= 0 && scanResult.bestDistance <= CONFIRMED_DISTANCE_MAX) {
-    return { tier: "confirmed", cardId: index.ids[scanResult.bestPos], distance: scanResult.bestDistance };
+    return {
+      tier: "confirmed",
+      cardId: index.ids[scanResult.bestPos],
+      artId: index.arts[scanResult.bestPos] ?? null,
+      distance: scanResult.bestDistance,
+    };
   }
   if (scanResult.collected.length > 0) {
+    // 同一卡号的主图与变体可能同时落进候选带：每卡只留距离最小的一条（artId 随之），
+    // 不然点选列表会出现两张同名片；collected 已按（距离, 条目序）升序，平局保留先出现的主图条目
+    const bestByCard = new Map<number, { pos: number; distance: number }>();
+    for (const candidate of scanResult.collected) {
+      const cardId = index.ids[candidate.pos];
+      const previous = bestByCard.get(cardId);
+      if (previous === undefined || candidate.distance < previous.distance) bestByCard.set(cardId, candidate);
+    }
     return {
       tier: "candidates",
       bestDistance: scanResult.bestDistance,
-      candidates: scanResult.collected
+      candidates: [...bestByCard.values()]
+        .sort((a, b) => a.distance - b.distance || a.pos - b.pos)
         .slice(0, CANDIDATE_LIMIT)
-        .map((candidate) => ({ cardId: index.ids[candidate.pos], distance: candidate.distance })),
+        .map((candidate) => ({
+          cardId: index.ids[candidate.pos],
+          artId: index.arts[candidate.pos] ?? null,
+          distance: candidate.distance,
+        })),
     };
   }
   return { tier: "unrecognized", bestDistance: scanResult.bestDistance };

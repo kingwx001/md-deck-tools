@@ -12,6 +12,8 @@ import {
 
 type CardImageProps = {
   cardId: number;
+  /** MD 异画 / 出框卡的变体卡图 image id；省略或 null 显示主图。图源按 image id 出图，变体直接可取 */
+  artId?: number | null;
   alt: string;
   size?: CardImageSize;
   lang?: CardImageLang;
@@ -23,7 +25,7 @@ type CardImageProps = {
 // 0 = 主图源，1 = 备用图源，2 = 两者都失败后的占位图
 type LoadStage = 0 | 1 | 2;
 
-type Attempt = { cardId: number; stage: LoadStage };
+type Attempt = { imageId: number; stage: LoadStage };
 
 function nextStage(stage: LoadStage): LoadStage {
   return stage === 0 ? 1 : 2;
@@ -31,16 +33,19 @@ function nextStage(stage: LoadStage): LoadStage {
 
 export function CardImage({
   cardId,
+  artId = null,
   alt,
   size = "half",
   lang = "sc",
   eager = false,
   className = "h-auto w-full",
 }: CardImageProps) {
-  // 卡号变化时从主图源重新开始；把卡号与阶段存在一起，省得调用方加 key
-  const [attempt, setAttempt] = useState<Attempt>({ cardId, stage: 0 });
+  // 实际取图用变体 id（异画 / 出框）；主图为卡号本身。卡号仍用于占位语义与调用方 key
+  const imageId = artId ?? cardId;
+  // 取图目标变化时从主图源重新开始；把 image id 与阶段存在一起，省得调用方加 key
+  const [attempt, setAttempt] = useState<Attempt>({ imageId, stage: 0 });
   const imageRef = useRef<HTMLImageElement>(null);
-  const stage: LoadStage = attempt.cardId === cardId ? attempt.stage : 0;
+  const stage: LoadStage = attempt.imageId === imageId ? attempt.stage : 0;
   const { width, height } = CARD_IMAGE_SIZES[size];
 
   useEffect(() => {
@@ -51,9 +56,9 @@ export function CardImage({
     // 失败在哪一级以 DOM 里实际的 src 为准：开发模式 StrictMode 会把 effect 连跑两次，
     // 第二次时 DOM 还没重绘，按组件状态推算就会连跳两级、直接显示占位图
     const failedStage: LoadStage =
-      image.getAttribute("src") === cardImagePrimaryUrl(cardId, size, lang) ? 0 : 1;
-    setAttempt({ cardId, stage: nextStage(failedStage) });
-  }, [cardId, size, lang]);
+      image.getAttribute("src") === cardImagePrimaryUrl(imageId, size, lang) ? 0 : 1;
+    setAttempt({ imageId, stage: nextStage(failedStage) });
+  }, [imageId, size, lang]);
 
   if (stage === 2) {
     return (
@@ -83,14 +88,14 @@ export function CardImage({
   return (
     <img
       ref={imageRef}
-      src={stage === 0 ? cardImagePrimaryUrl(cardId, size, lang) : cardImageFallbackUrl(cardId)}
+      src={stage === 0 ? cardImagePrimaryUrl(imageId, size, lang) : cardImageFallbackUrl(imageId)}
       alt={alt}
       width={width}
       height={height}
       loading={eager ? "eager" : "lazy"}
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setAttempt({ cardId, stage: nextStage(stage) })}
+      onError={() => setAttempt({ imageId, stage: nextStage(stage) })}
       className={`rounded-sm bg-sunken object-contain ${className}`}
     />
   );

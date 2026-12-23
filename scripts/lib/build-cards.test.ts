@@ -29,10 +29,11 @@ const YGOPRODECK_FIXTURE = {
       atk: 3000,
       def: 2500,
       misc_info: [{ konami_id: 4007 }],
+      card_images: [{ id: 89631139 }, { id: 89631140 }, { id: 89631141 }],
     },
-    { id: 20000002, name: "Marina, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 11 }] },
-    { id: 20000003, name: "Mariña, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 12 }] },
-    { id: 20000004, name: "Linkuriboh", type: "Link Monster", frameType: "link", misc_info: [{ konami_id: 22 }] },
+    { id: 20000002, name: "Marina, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 11 }], card_images: [{ id: 20000002 }] },
+    { id: 20000003, name: "Mariña, Princess of Sunflowers", type: "Effect Monster", frameType: "effect", misc_info: [{ konami_id: 12 }], card_images: [{ id: 20000003 }] },
+    { id: 20000004, name: "Linkuriboh", type: "Link Monster", frameType: "link", misc_info: [{ konami_id: 22 }], card_images: [{ id: 20000004 }] },
   ],
 };
 const MASTER_DUEL_FIXTURE = [
@@ -109,7 +110,7 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
       log: (line) => lines.push(line),
     });
 
-    assert.deepEqual(files, Object.values(artifactPaths(publicDir)));
+    assert.deepEqual(files, [...Object.values(artifactPaths(publicDir)), join(cacheDir, "art-variants.json")]);
     assert.deepEqual(JSON.parse(await readFile(artifactPaths(publicDir).manifest, "utf8")), {
       version: manifest.version,
       generatedAt: "2026-12-21T08:00:00.000Z",
@@ -157,12 +158,17 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
     const texts = JSON.parse(await readFile(artifactPaths(publicDir).cardTexts, "utf8")) as Record<string, string>;
     assert.deepEqual(texts, { "89631139": "以高攻击力著称的传说之龙。" });
 
+    // 变体表写进缓存目录：只含进卡片库且有变体的卡，image id 升序
+    const artVariants = JSON.parse(await readFile(join(cacheDir, "art-variants.json"), "utf8")) as Record<string, number[]>;
+    assert.deepEqual(artVariants, { "89631139": [89631140, 89631141] });
+
     // 报告列出未匹配、重名、没有对应卡号的禁限条目
     assert.ok(lines.includes(`卡片库 ${manifest.version}（生成于 2026-12-21T08:00:00.000Z）`), lines.join("\n"));
     assert.ok(lines.includes("  卡片 4 张：Master Duel 卡池 1 张，额外卡组 1 张"), lines.join("\n"));
     assert.ok(lines.includes("  禁限表 master-duel · 2026-12-04：2 条（禁止 1、限制 1、准限制 0）"), lines.join("\n"));
     assert.ok(lines.includes("  卡牌文本 1 条：MD 卡池的简中效果文本"), lines.join("\n"));
     assert.ok(lines.includes("  卡面数值 4 条：种族 / 属性 / 等级 / 攻守 / 连接 / 刻度"), lines.join("\n"));
+    assert.ok(lines.includes("  变体卡图 1 张卡：MD 异画 / 出框参考图 id（build-phash 据此加算变体哈希）"), lines.join("\n"));
     assert.ok(lines.includes("  未匹配的 MD 条目（1）"), lines.join("\n"));
     assert.ok(lines.includes("    Ghost (Master Duel)：卡片库里没有叫 Ghost 的卡"), lines.join("\n"));
     assert.ok(lines.includes("  英文名相同的记录（1）"), lines.join("\n"));
@@ -194,6 +200,20 @@ test("连续两次构建 version 相同而生成时间不同；改动一条记�
     const third = await buildCards({ publicDir, cacheDir, env, fetch: offlineFetch, log: noop });
     assert.notEqual(third.manifest.version, first.manifest.version);
     assert.equal(third.manifest.mdCardCount, 0);
+
+    // 变体卡图变化不改变版本号（版本只由卡片库 / 禁限表 / 卡面数值决定）：在 third 的记录上加一个变体
+    const variantChanged = {
+      ...changed,
+      data: changed.data.map((card) =>
+        card.id === 89631139 ? { ...card, card_images: [...card.card_images, { id: 89631142 }] } : card,
+      ),
+    };
+    await writeFile(env[SOURCES.ygoprodeck.env] ?? "", JSON.stringify(variantChanged), "utf8");
+    const fourth = await buildCards({ publicDir, cacheDir, env, fetch: offlineFetch, log: noop });
+    assert.equal(fourth.manifest.version, third.manifest.version);
+    assert.deepEqual(JSON.parse(await readFile(join(cacheDir, "art-variants.json"), "utf8")), {
+      "89631139": [89631140, 89631141, 89631142],
+    });
 
     // --refresh 抓不到新数据：告警、用旧缓存完成构建
     const warnings: string[] = [];
