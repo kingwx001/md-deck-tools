@@ -2,7 +2,12 @@
 // 用户覆盖（候选点选 / 搜索替换）并入与新增、picked 徽标语义、空区。
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildConfirmTable, zonesFromConfirmTable, type ConfirmOverrides } from "./confirm.ts";
+import {
+  buildConfirmTable,
+  highlightCellIndexes,
+  zonesFromConfirmTable,
+  type ConfirmOverrides,
+} from "./confirm.ts";
 import type { MatchResult } from "./match.ts";
 import type { PixelRect, ZoneId } from "./layout.ts";
 import type { RecognizedCell, RecognizedDeck } from "./pipeline.ts";
@@ -159,5 +164,34 @@ describe("buildConfirmTable", () => {
       extra: [999],
       side: [],
     });
+  });
+});
+
+describe("highlightCellIndexes", () => {
+  it("带格位的选择只高亮那一格，同卡的其他格不亮", () => {
+    const deck = deckOf([cell("main", confirmed(483)), cell("main", confirmed(483))]);
+    const hits = highlightCellIndexes(deck, new Map(), { cardId: 483, cellIndex: 1 });
+    assert.deepEqual([...hits], [1]);
+  });
+
+  it("只带卡号的选择高亮该卡的确认格与手选格；被改到别的卡的格跟新卡走", () => {
+    const deck = deckOf([
+      cell("main", confirmed(483)), // 0：确认格 → 亮
+      cell("main", confirmed(483)), // 1：被手选改到 999 → 对 483 不亮
+      cell("main", candidates([483, 2, 3, 4, 5])), // 2：候选格没定卡 → 不亮
+      cell("main", UNRECOGNIZED), // 3：手选成 483 → 亮
+    ]);
+    const overrides: ConfirmOverrides = new Map([
+      [1, 999],
+      [3, 483],
+    ]);
+    const hits = highlightCellIndexes(deck, overrides, { cardId: 483 });
+    assert.deepEqual([...hits], [0, 3]);
+    assert.deepEqual([...highlightCellIndexes(deck, overrides, { cardId: 999 })], [1]);
+  });
+
+  it("卡号没有任何格时返回空集", () => {
+    const deck = deckOf([cell("main", confirmed(483))]);
+    assert.equal(highlightCellIndexes(deck, new Map(), { cardId: 1 }).size, 0);
   });
 });

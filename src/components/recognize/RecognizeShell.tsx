@@ -6,7 +6,7 @@
 //   （候选点选 / 搜索替换，聚合语义在 lib/recognize/confirm.ts）→ 导入编辑器。
 // 识别全程在浏览器内（Blob 不出网，3.5 有隐私断言）；失败按 RecognizeFailure 原因给对应文案。
 // 网格叠加用 deck.slots（含空槽虚线框）按百分比铺在截图上，与解码缩放无关。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,9 +18,11 @@ import {
 } from "../../lib/recognize/pipeline.ts";
 import {
   buildConfirmTable,
+  highlightCellIndexes,
   zonesFromConfirmTable,
   type ConfirmOverrides,
 } from "../../lib/recognize/confirm.ts";
+import type { PixelRect } from "../../lib/recognize/layout.ts";
 import { useCatalog } from "../../hooks/use-catalog.ts";
 import { useDecks } from "../../hooks/use-decks.ts";
 import { ConfirmTable } from "./ConfirmTable.tsx";
@@ -58,6 +60,16 @@ function failureText(reason: RecognizeFailure): string {
   return strings.recognize.errorGeneric;
 }
 
+/** 格位矩形 → 按面板尺寸的百分比定位（叠加框与解码缩放无关） */
+function boxStyle(rect: PixelRect, frame: { width: number; height: number }): CSSProperties {
+  return {
+    left: `${(rect.x / frame.width) * 100}%`,
+    top: `${(rect.y / frame.height) * 100}%`,
+    width: `${(rect.width / frame.width) * 100}%`,
+    height: `${(rect.height / frame.height) * 100}%`,
+  };
+}
+
 export function RecognizeShell() {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [deck, setDeck] = useState<RecognizedDeck | null>(null);
@@ -81,14 +93,47 @@ export function RecognizeShell() {
   // 卡详情面板：点确认表的行打开；候选换选后收起候选区、保留卡详情
   const [selected, setSelected] = useState<CardDetailSelection | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
+  // 未识别格没有卡号开详情：图上点它只做定位高亮（高亮来源二选一：详情选择 / 纯格位聚焦）
+  const [cellFocus, setCellFocus] = useState<number | null>(null);
   // 任何点选（表格缩略图 / 详情面板候选 / 搜索替换）都顺手打开所选卡的详情面板
   const pickAndShow = useCallback(
     (cellIndex: number, cardId: number) => {
       pick(cellIndex, cardId);
+      setCellFocus(null);
       setSelected({ cardId });
     },
     [pick],
   );
+  // 图上点格：确认 / 候选格开详情（候选带格位供就地换选），未识别格只定位高亮
+  const selectCell = useCallback(
+    (cellIndex: number) => {
+      if (deck === null) return;
+      const result = deck.cells[cellIndex]?.result;
+      if (result === undefined) return;
+      if (result.tier === "confirmed") {
+        setCellFocus(null);
+        setSelected({ cardId: result.cardId });
+      } else if (result.tier === "candidates") {
+        setCellFocus(null);
+        setSelected({ cardId: result.candidates[0].cardId, cellIndex, candidates: result.candidates });
+      } else {
+        setSelected(null);
+        setCellFocus(cellIndex);
+      }
+    },
+    [deck],
+  );
+  // 图侧高亮集合：详情选择按卡聚合格 / 纯聚焦按单格；点关闭时两路都清
+  const highlight = useMemo<ReadonlySet<number>>(() => {
+    if (deck === null) return new Set();
+    if (selected !== null) return highlightCellIndexes(deck, overrides, selected);
+    if (cellFocus !== null) return new Set([cellFocus]);
+    return new Set();
+  }, [deck, overrides, selected, cellFocus]);
+  const closeDetail = useCallback(() => {
+    setSelected(null);
+    setCellFocus(null);
+  }, []);
   // 详情面板随点选更新：把它滚进可视区，方便对照刚点的行
   useEffect(() => {
     if (selected !== null) detailRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -111,13 +156,14 @@ export function RecognizeShell() {
     router.push("/editor");
   }, [confirm, store, router]);
 
-  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定、详情面板、预览与回退提示）
+  // 重新识别：整个流程回到初始态（清掉识别结果、用户决定、详情面板、图侧高亮、预览与回退提示）
   const restart = useCallback(() => {
     revokePreview();
     setPreviewUrl(null);
     setDeck(null);
     setOverrides(new Map());
     setSelected(null);
+    setCellFocus(null);
     setFellBack(false);
     setPhase({ kind: "idle" });
   }, [revokePreview]);
@@ -133,6 +179,7 @@ export function RecognizeShell() {
       setDeck(null);
       setOverrides(new Map());
       setSelected(null);
+      setCellFocus(null);
       setFellBack(false);
       setPhase({ kind: "working", done: 0, total: 0 });
       try {
@@ -343,7 +390,7 @@ export function RecognizeShell() {
               <CardDetail
                 selection={selected}
                 catalog={catalogState.catalog}
-                onClose={() => setSelected(null)}
+                onClose={closeDetail}
                 onPick={pickAndShow}
               />
             </div>
@@ -356,25 +403,39 @@ export function RecognizeShell() {
               <div className="relative">
                 {/* alt 用中性描述：识别成功前页面不知道截图内容 */}
                 <img src={previewUrl} alt={strings.recognize.previewAlt} className="block w-full" />
-                <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-                  {deck.slots.map((slot) => (
-                    <div
-                      key={`${slot.zone}-${slot.row}-${slot.column}`}
+                {/* 叠加层：空槽虚线纯装饰不拦点击；卡格是按钮——点格开详情（双向联动的高亮见 highlight） */}
+                <div className="absolute inset-0">
+                  {deck.slots
+                    .filter((slot) => slot.empty)
+                    .map((slot) => (
+                      <div
+                        key={`${slot.zone}-${slot.row}-${slot.column}`}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute rounded-[3px] border border-dashed border-muted/70"
+                        style={boxStyle(slot.rect, deck)}
+                      />
+                    ))}
+                  {deck.cells.map((cell, cellIndex) => (
+                    <button
+                      key={`${cell.zone}-${cell.row}-${cell.column}`}
+                      type="button"
+                      title={strings.recognize.cellHint}
+                      aria-label={strings.recognize.cellLabel(cell.zone, cell.row + 1, cell.column + 1)}
+                      onClick={() => selectCell(cellIndex)}
                       className={
-                        "absolute rounded-[3px] border " +
-                        (slot.empty ? "border-dashed border-muted/70" : "border-accent")
+                        "absolute rounded-[3px] border outline-accent transition-colors " +
+                        (highlight.has(cellIndex)
+                          ? "border-2 border-warn bg-warn/15"
+                          : "border-accent hover:bg-accent/20")
                       }
-                      style={{
-                        left: `${(slot.rect.x / deck.width) * 100}%`,
-                        top: `${(slot.rect.y / deck.height) * 100}%`,
-                        width: `${(slot.rect.width / deck.width) * 100}%`,
-                        height: `${(slot.rect.height / deck.height) * 100}%`,
-                      }}
+                      style={boxStyle(cell.rect, deck)}
                     />
                   ))}
                 </div>
               </div>
-              <figcaption className="sr-only">{strings.recognize.doneTitle}</figcaption>
+              <figcaption className="mt-2 border-t border-line px-3 py-2 text-xs text-muted">
+                {strings.recognize.previewHint}
+              </figcaption>
             </figure>
             <div className="flex flex-col gap-4 sm:max-h-[calc(100vh-2rem)] sm:overflow-y-auto sm:pr-1">
               {catalogState.status === "loading" ? (

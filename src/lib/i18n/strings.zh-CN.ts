@@ -230,6 +230,10 @@ export const strings = {
     dropHint: "把截图拖到这里，点击选择文件，或直接粘贴（Ctrl / ⌘ + V）",
     dropActive: "松开鼠标开始识别",
     previewAlt: "识别用的截图预览",
+    previewHint: "点击图中的卡格查看对应卡片；点右侧卡名行可在图上定位这张卡的所有格",
+    cellHint: "查看卡详情",
+    cellLabel: (zone: "main" | "extra", row: number, column: number) =>
+      `${zone === "main" ? "主区" : "额外区"}第 ${row} 行第 ${column} 列卡格`,
     reset: "换一张截图",
     restart: "重新识别",
     importToEditor: "导入编辑器",

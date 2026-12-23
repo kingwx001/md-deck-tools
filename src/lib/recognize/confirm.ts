@@ -93,6 +93,30 @@ export function buildConfirmTable(deck: RecognizedDeck, overrides: ConfirmOverri
   return { zones: { main, extra }, tiers, totals: { main: main.assigned, extra: extra.assigned } };
 }
 
+/**
+ * 对照图上应高亮的格下标集合（图侧点选联动的纯逻辑）：
+ * 带格位的选择（候选 / 未识别格、图上点格）只高亮那一格；
+ * 只带卡号的选择（确认卡行、详情面板换选后）高亮该卡的所有格——确认档原样 +
+ * 用户手选到这张卡的格；被改到别的卡的格跟新卡走。
+ */
+export function highlightCellIndexes(
+  deck: RecognizedDeck,
+  overrides: ConfirmOverrides,
+  selected: { cardId: number; cellIndex?: number },
+): ReadonlySet<number> {
+  if (selected.cellIndex !== undefined) return new Set([selected.cellIndex]);
+  const hits = new Set<number>();
+  deck.cells.forEach((cell, cellIndex) => {
+    const picked = overrides.get(cellIndex);
+    if (picked !== undefined) {
+      if (picked === selected.cardId) hits.add(cellIndex);
+      return;
+    }
+    if (cell.result.tier === "confirmed" && cell.result.cardId === selected.cardId) hits.add(cellIndex);
+  });
+  return hits;
+}
+
 /** 确认表 → 编辑器的三区卡号数组：已定卡行按份数展开（一格一张复制体），
  * 候选 / 未识别格还没定卡号不进卡组；侧卡组恒空（面板截图里没有侧卡区）。 */
 export function zonesFromConfirmTable(table: ConfirmTable): YdkZones {
