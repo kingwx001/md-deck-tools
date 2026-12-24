@@ -1,10 +1,11 @@
-// 2.2 匹配测试：真索引 + 合成「截图卡格」的命中与分档。
-// 距离标定（探针 2026-12-21，参考图 resize 50×78 + JPEG q75 + 叠 UR 金缎带）：
-//   标准卡 483 / 灵摆卡 41546 的合成格与真索引自身距离都是 6，全库次近 16（另一侧裁剪最近 18）——
-//   ≤10 确定 / 11–13 候选 / ≥14 未识别的分档在真实数据两侧各有 4–6 位余量。
-//   噪声格（xorshift32 确定性噪声）偏移 0 全库最小 18，平移搜索下 14；平色格最小恰 14（贴边界），不作为未识别素材。
-// 平移容差（3.1 补强）：真样本检测格位对卡面常有 ±1–2px 系统性偏差，曼哈顿球 r≤2 的偏移表
-//   在 75 格上把确认数从 32 抬到 67；新鲜噪声球内最小 12，不破确认线 10（见 SHIFT_OFFSETS 注）。
+// 2.2 匹配测试：真索引 + 合成「MD 卡格」的命中与分档。
+// 合成方式（2026-12-24 起，与 dct64-mdart1 链路同构图）：参考图 R 区（37,88–232,278）缩到 Q 窗
+//   38×37，嵌进 50×78 深色框的 Q 窗位置（主区 x+8、y+18）+ UR 金缎带（在 Q 窗之外，只为贴近构图）
+//   + JPEG q75——matchCell 裁 Q 窗 ↔ 索引条目裁 R 区（R/Q 分离见 artwork.ts / layout.ts）。
+// 距离标定（2026-12-21 整卡缩放口径）：标准卡 483 / 灵摆卡 41546 的合成格与真索引自身距离都是 6，
+//   全库次近 16——≤10 确定 / 11–16 候选 / ≥17 未识别的分档在真实数据两侧各有 4–6 位余量。
+// 平移容差：真样本检测格位对卡面常有 ±1–2px 系统性偏差（分辨率升高时步长按格宽放大），曼哈顿球 r≤2
+//   的偏移表在 75 格上把确认数从 32 抬到 67；新鲜噪声球内最小 12，不破确认线 10（见 SHIFT_OFFSETS 注）。
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -14,9 +15,9 @@ import { test } from "node:test";
 
 import sharp from "sharp";
 
-import { ARTWORK_CROPS, PHASH_ALGORITHM, cropRgba } from "../image/artwork.ts";
+import { PHASH_ALGORITHM, REFERENCE_ARTWORK_CROPS, cropRectPixels, cropRgbaPixels } from "../image/artwork.ts";
 import { hammingDistance, phash } from "../image/phash.ts";
-import { cellOverlayRect } from "./layout.ts";
+import { cellOverlayRect, cellQueryRect } from "./layout.ts";
 import {
   CANDIDATE_LIMIT,
   CONFIRMED_DISTANCE_MAX,
@@ -53,7 +54,7 @@ function fixtureIndex(entries: unknown[]): Record<string, unknown> {
   return {
     algorithm: PHASH_ALGORITHM,
     reference: { source: "test", width: 268, height: 391 },
-    crops: ARTWORK_CROPS,
+    crops: REFERENCE_ARTWORK_CROPS,
     entries,
   };
 }
@@ -89,12 +90,12 @@ test("compileIndex 防御：算法 / 裁剪比例 / 条目形状逐一拒收", (
     () =>
       compileIndex({
         ...fixtureIndex(good),
-        crops: { ...ARTWORK_CROPS, standard: { ...ARTWORK_CROPS.standard, right: 0.9 } },
+        crops: { ...REFERENCE_ARTWORK_CROPS, standard: { ...REFERENCE_ARTWORK_CROPS.standard, right: 0.9 } },
       }),
     /裁剪/,
     "裁剪比例与运行时不一致应拒收（比例一改旧索引作废）",
   );
-  assert.throws(() => compileIndex({ algorithm: PHASH_ALGORITHM, crops: ARTWORK_CROPS }), /entries/, "缺 entries 应拒收");
+  assert.throws(() => compileIndex({ algorithm: PHASH_ALGORITHM, crops: REFERENCE_ARTWORK_CROPS }), /entries/, "缺 entries 应拒收");
   assert.throws(() => compileIndex(fixtureIndex([])), /条目/, "空索引应拒收");
   assert.throws(() => compileIndex(fixtureIndex([{ id: 1, kind: "standard", hash: "xyz" }])), /hash/);
   assert.throws(() => compileIndex(fixtureIndex([{ id: 1, kind: "promo", hash: QUERY }])), /kind/);
@@ -313,25 +314,100 @@ function realIndex(): Promise<MatchIndex> {
   return sharedIndex;
 }
 
-/** 参考图 → 缩放 50×78 → JPEG q75 重编码 → 叠 UR 金缎带色块 = 模拟截图里的一个卡格 */
+/** MD 框合成格：参考图 R 区（37,88–232,278）缩到 Q 窗 38×37，嵌进 50×78 深色框的 Q 窗位置
+ *  （主区 x+8、y+18），叠 UR 金缎带（在 Q 窗之外，只为贴近 MD 构图），整体 JPEG q75。
+ *  与 2026-12-24 标定后的匹配链路同构图：matchCell 裁 Q 窗 ↔ 索引条目裁 R 区。 */
 async function syntheticCell(imagePath: string): Promise<Uint8ClampedArray> {
-  const jpeg = await sharp(imagePath).resize(CELL_W, CELL_H, { fit: "fill" }).jpeg({ quality: 75 }).toBuffer();
-  const { data, info } = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.equal(info.width, CELL_W);
-  assert.equal(info.height, CELL_H);
-  const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+  const art = await sharp(imagePath)
+    .extract({ left: 37, top: 88, width: 195, height: 190 })
+    .resize(38, 37, { fit: "fill", kernel: "lanczos3" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const frame = new Uint8ClampedArray(CELL_W * CELL_H * 4);
+  for (let i = 0; i < CELL_W * CELL_H; i += 1) {
+    frame[i * 4] = 40;
+    frame[i * 4 + 1] = 40;
+    frame[i * 4 + 2] = 40;
+    frame[i * 4 + 3] = 255;
+  }
+  const q = cellQueryRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H });
+  assert.deepEqual(q, { x: 8, y: 18, width: 38, height: 37 });
+  for (let y = 0; y < q.height; y += 1) {
+    for (let x = 0; x < q.width; x += 1) {
+      const to = ((q.y + y) * CELL_W + q.x + x) * 4;
+      const from = (y * q.width + x) * 4;
+      frame[to] = art.data[from];
+      frame[to + 1] = art.data[from + 1];
+      frame[to + 2] = art.data[from + 2];
+    }
+  }
   const ribbon = cellOverlayRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H }, "ribbon");
   assert.ok(ribbon, "主区应有缎带区");
   for (let y = ribbon.y; y < ribbon.y + ribbon.height; y += 1) {
     for (let x = ribbon.x; x < ribbon.x + ribbon.width; x += 1) {
       const offset = (y * CELL_W + x) * 4;
-      pixels[offset] = 212;
-      pixels[offset + 1] = 175;
-      pixels[offset + 2] = 55;
-      pixels[offset + 3] = 255;
+      frame[offset] = 212;
+      frame[offset + 1] = 175;
+      frame[offset + 2] = 55;
+      frame[offset + 3] = 255;
     }
   }
-  return pixels;
+  const jpeg = await sharp(Buffer.from(frame.buffer, frame.byteOffset, frame.length), {
+    raw: { width: CELL_W, height: CELL_H, channels: 4 },
+  }).jpeg({ quality: 75 }).toBuffer();
+  const { data, info } = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, CELL_W);
+  assert.equal(info.height, CELL_H);
+  return new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+}
+
+/** 灵摆版 MD 框合成格：灵摆卡的卡面插图区在参考图上更高（含刻度尺上沿），
+ *  截格侧走 REFERENCE_ARTWORK_CROPS.pendulum 比例窗（50×78 格 → (8,9) 34×39），
+ *  所以嵌入灵摆 R 区（42,44–227,241）缩到 34×39、放在 (8,9)，其余同 syntheticCell。 */
+async function syntheticPendulumCell(imagePath: string): Promise<Uint8ClampedArray> {
+  const art = await sharp(imagePath)
+    .extract({ left: 42, top: 44, width: 185, height: 197 })
+    .resize(34, 39, { fit: "fill", kernel: "lanczos3" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const frame = new Uint8ClampedArray(CELL_W * CELL_H * 4);
+  for (let i = 0; i < CELL_W * CELL_H; i += 1) {
+    frame[i * 4] = 40;
+    frame[i * 4 + 1] = 40;
+    frame[i * 4 + 2] = 40;
+    frame[i * 4 + 3] = 255;
+  }
+  const box = cropRectPixels(CELL_W, CELL_H, REFERENCE_ARTWORK_CROPS.pendulum);
+  assert.deepEqual(box, { x: 8, y: 9, width: 34, height: 39 });
+  for (let y = 0; y < box.height; y += 1) {
+    for (let x = 0; x < box.width; x += 1) {
+      const to = ((box.y + y) * CELL_W + box.x + x) * 4;
+      const from = (y * box.width + x) * 4;
+      frame[to] = art.data[from];
+      frame[to + 1] = art.data[from + 1];
+      frame[to + 2] = art.data[from + 2];
+    }
+  }
+  const ribbon = cellOverlayRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H }, "ribbon");
+  assert.ok(ribbon, "主区应有缎带区");
+  for (let y = ribbon.y; y < ribbon.y + ribbon.height; y += 1) {
+    for (let x = ribbon.x; x < ribbon.x + ribbon.width; x += 1) {
+      const offset = (y * CELL_W + x) * 4;
+      frame[offset] = 212;
+      frame[offset + 1] = 175;
+      frame[offset + 2] = 55;
+      frame[offset + 3] = 255;
+    }
+  }
+  const jpeg = await sharp(Buffer.from(frame.buffer, frame.byteOffset, frame.length), {
+    raw: { width: CELL_W, height: CELL_H, channels: 4 },
+  }).jpeg({ quality: 75 }).toBuffer();
+  const { data, info } = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, CELL_W);
+  assert.equal(info.height, CELL_H);
+  return new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
 }
 
 const referenceCellCache = new Map<number, Promise<Uint8ClampedArray>>();
@@ -352,7 +428,7 @@ test("matchCell：标准卡合成格（缩放+JPEG+缎带）确认档命中 483"
     t.skip("需要 scripts/.cache/cards_small 参考图缓存（pnpm data:phash 生成）");
     return;
   }
-  const result = matchCell(await realIndex(), pixels, CELL_W, CELL_H);
+  const result = matchCell(await realIndex(), "main", pixels, CELL_W, CELL_H);
   assert.ok(
     result.tier === "confirmed",
     `应确认命中，实际 ${JSON.stringify(result)}（探针标定：自身距离 6，全库次近 16）`,
@@ -362,12 +438,14 @@ test("matchCell：标准卡合成格（缩放+JPEG+缎带）确认档命中 483"
 });
 
 test("matchCell：灵摆卡合成格确认档命中 41546（灵摆裁剪距离更小）", async (t) => {
-  const pixels = await referenceCellOrNull(41546);
+  // 灵摆卡构图不同：插图区在卡面更高处，必须用灵摆版合成格
+  const source = path.join(ROOT, "scripts/.cache/cards_small/41546.jpg");
+  const pixels = existsSync(source) ? await syntheticPendulumCell(source) : null;
   if (!pixels) {
     t.skip("需要 scripts/.cache/cards_small 参考图缓存（pnpm data:phash 生成）");
     return;
   }
-  const result = matchCell(await realIndex(), pixels, CELL_W, CELL_H);
+  const result = matchCell(await realIndex(), "main", pixels, CELL_W, CELL_H);
   assert.ok(
     result.tier === "confirmed",
     `应确认命中，实际 ${JSON.stringify(result)}（探针标定：灵摆裁剪自身距离 6，标准裁剪最近 16——双裁剪取较小是命中前提）`,
@@ -404,14 +482,14 @@ test("matchCell 平移容差：内容错位 (2,0) 的格仍确认命中 483（of
   }
   const index = await realIndex();
   const shifted = shiftCellContent(base, 2, 0);
-  const crop = cropRgba(shifted, CELL_W, CELL_H, ARTWORK_CROPS.standard);
+  const crop = cropRgbaPixels(shifted, CELL_W, CELL_H, cellQueryRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H }));
   const atZero = matchHash(index, phash(crop.data, crop.width, crop.height), { start: 0, end: index.standardEnd });
   assert.ok(
     atZero.tier !== "confirmed",
     `内容错位 2px 后 offset 0 不应确认（否则测不到容差），实际 ${JSON.stringify(atZero)}`,
   );
 
-  const result = matchCell(index, shifted, CELL_W, CELL_H);
+  const result = matchCell(index, "main", shifted, CELL_W, CELL_H);
   assert.ok(result.tier === "confirmed", `平移容差应救回错位格，实际 ${JSON.stringify(result)}`);
   assert.equal(result.cardId, 483);
 });
@@ -438,7 +516,7 @@ function noiseCell(): Uint8ClampedArray {
 }
 
 test("matchCell：噪声格进不了确认档（候选线放宽后允许带假候选，确认线 10 不变）", async () => {
-  const result = matchCell(await realIndex(), noiseCell(), CELL_W, CELL_H);
+  const result = matchCell(await realIndex(), "main", noiseCell(), CELL_W, CELL_H);
   assert.ok(result.tier !== "confirmed", `噪声格不应被自动确认，实际 ${JSON.stringify(result)}`);
   assert.ok(
     result.bestDistance >= 12,
@@ -454,9 +532,9 @@ test("性能：约 1.5 万条目真索引单卡匹配 < 50ms", async (t) => {
   }
   const index = await realIndex();
   assert.ok(index.entryCount >= 14000, `条目 ${index.entryCount} 应 ≥ 14000`);
-  matchCell(index, noiseCell(), CELL_W, CELL_H); // 预热：排除首调噪声，量流水线稳态
+  matchCell(index, "main", noiseCell(), CELL_W, CELL_H); // 预热：排除首调噪声，量流水线稳态
   const start = performance.now();
-  matchCell(index, pixels, CELL_W, CELL_H);
+  matchCell(index, "main", pixels, CELL_W, CELL_H);
   const elapsed = performance.now() - start;
   assert.ok(elapsed < 50, `单卡匹配 ${elapsed.toFixed(2)}ms 应 < 50ms`);
 });

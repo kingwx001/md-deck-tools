@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
 import { cardImageFallbackUrl, mdmArtHashUrl } from "../../src/lib/catalog/image-sources.ts";
-import { ARTWORK_CROPS, PHASH_ALGORITHM, REFERENCE_IMAGE, cardKindOfType, type PhashIndex } from "../../src/lib/image/artwork.ts";
+import { PHASH_ALGORITHM, REFERENCE_ARTWORK_CROPS, REFERENCE_IMAGE, cardKindOfType, type PhashIndex } from "../../src/lib/image/artwork.ts";
 import { hammingDistance, isPhash } from "../../src/lib/image/phash.ts";
 import { DOWNLOAD_RETRIES, buildPhashIndex, checkPhashIndex, hashCardImage, type BuildPhashOptions } from "./build-phash.ts";
 
@@ -162,9 +162,9 @@ test("写出索引：带算法标识与两套裁剪比例，条目按卡号升�
     assert.equal(file, indexPath(workspace.publicDir));
     assert.deepEqual(missing, []);
     assert.equal(index.algorithm, PHASH_ALGORITHM);
-    assert.equal(index.algorithm, "dct64-crop1");
+    assert.equal(index.algorithm, "dct64-mdart1");
     assert.deepEqual(index.reference, { source: "ygoprodeck-cards_small", width: 268, height: 391 });
-    assert.deepEqual(index.crops, ARTWORK_CROPS);
+    assert.deepEqual(index.crops, REFERENCE_ARTWORK_CROPS);
     assert.deepEqual(
       index.entries.map((entry) => entry.id),
       SORTED_IDS,
@@ -181,7 +181,7 @@ test("写出索引：带算法标识与两套裁剪比例，条目按卡号升�
     // 报告（每行原文比对：lines 是数组，includes 比的是整行）
     assert.ok(elapsedMs >= 0);
     assert.ok(
-      lines.includes(`pHash 索引 dct64-crop1：5 / 5 张图（缓存 0，新下载 5），耗时 ${(elapsedMs / 1000).toFixed(1)} 秒`),
+      lines.includes(`pHash 索引 dct64-mdart1：5 / 5 张图（缓存 0，新下载 5），耗时 ${(elapsedMs / 1000).toFixed(1)} 秒`),
       lines.join("\n"),
     );
     assert.ok(lines.includes(`  标准卡 3，灵摆卡 2，变体哈希 0 条，写到 ${file}`), lines.join("\n"));
@@ -282,7 +282,7 @@ test("变体参考图：变体表里的每张变体加算一条带 art 的条目
       ],
     );
     assert.deepEqual(stats, { total: 8, hashed: 6, fromCache: 0, downloaded: 6, standard: 3, pendulum: 2, variants: 1 });
-    assert.ok(lines.some((line) => /pHash 索引 dct64-crop1：6 \/ 8 张图（缓存 0，新下载 6）/.test(line)), lines.join("\n"));
+    assert.ok(lines.some((line) => /pHash 索引 dct64-mdart1：6 \/ 8 张图（缓存 0，新下载 6）/.test(line)), lines.join("\n"));
     assert.ok(lines.includes("  没有参考图、已跳过的卡（2）：89631139/89631140 20000004/20000005"), lines.join("\n"));
 
     // 变体瞬时故障 → 整个构建失败，不写索引；错误里带 卡号/变体 image id。
@@ -499,7 +499,7 @@ test("自检能发现条目数、哈希格式、灵摆类别与卡号顺序的�
   const good: PhashIndex = {
     algorithm: PHASH_ALGORITHM,
     reference: { ...REFERENCE_IMAGE },
-    crops: { ...ARTWORK_CROPS },
+    crops: { ...REFERENCE_ARTWORK_CROPS },
     entries: [
       { id: 41546, kind: "pendulum", hash: "0000000000000000" },
       { id: 89631139, kind: "standard", hash: "ffffffffffffffff" },
@@ -631,7 +631,7 @@ test("命令行：成功时退出码 0；失败时退出码 1 且索引不变；
 
     const ok = run({});
     assert.equal(ok.status, 0, ok.stderr);
-    assert.match(ok.stdout, /pHash 索引 dct64-crop1：5 \/ 5 张图（缓存 5，新下载 0），耗时 \d+(\.\d+)? 秒/);
+    assert.match(ok.stdout, /pHash 索引 dct64-mdart1：5 \/ 5 张图（缓存 5，新下载 0），耗时 \d+(\.\d+)? 秒/);
     assert.ok(ok.stdout.includes(`  标准卡 3，灵摆卡 2，变体哈希 0 条，写到 ${indexPath(workspace.publicDir)}`), ok.stdout);
     const bytes = await readFile(indexPath(workspace.publicDir));
 

@@ -255,6 +255,7 @@ export async function recognizeDeck(options: RecognizeOptions): Promise<Recogniz
     // 遮蔽块与参考图原画互为噪声：动过像素就带上原始像素做备选变体，匹配取两路最小距离
     const result = matchCell(
       index,
+      cell.zone,
       cleaned.data,
       cell.rect.width,
       cell.rect.height,

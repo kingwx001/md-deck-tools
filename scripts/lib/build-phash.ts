@@ -13,9 +13,9 @@ import sharp from "sharp";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
 import { cardImageFallbackUrl, mdmArtHashUrl } from "../../src/lib/catalog/image-sources.ts";
 import {
-  ARTWORK_CROPS,
   MDM_ART_ID_PATTERN,
   PHASH_ALGORITHM,
+  REFERENCE_ARTWORK_CROPS,
   REFERENCE_IMAGE,
   cardKindOfType,
   compareArtValues,
@@ -88,7 +88,7 @@ export async function hashCardImage(image: Uint8Array, kind: CardKind): Promise<
     .raw()
     .toBuffer({ resolveWithObject: true });
   const rgba = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
-  const crop = cropRgba(rgba, info.width, info.height, ARTWORK_CROPS[kind]);
+  const crop = cropRgba(rgba, info.width, info.height, REFERENCE_ARTWORK_CROPS[kind]);
   return phash(crop.data, crop.width, crop.height);
 }
 
@@ -173,7 +173,7 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
   const index: PhashIndex = {
     algorithm: PHASH_ALGORITHM,
     reference: { ...REFERENCE_IMAGE },
-    crops: structuredClone(ARTWORK_CROPS),
+    crops: structuredClone(REFERENCE_ARTWORK_CROPS),
     entries,
   };
   const problems = checkPhashIndex(index, { count: entries.length, kindOf: (id) => kinds.get(id) ?? "standard" });

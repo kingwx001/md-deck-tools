@@ -7,8 +7,8 @@ import {
   EMPTY_CELL_STD_MAX,
   FILLED_CELL_STD_MIN,
   SAMPLE_IMAGE,
-  cellArtworkRect,
   cellOverlayRects,
+  cellQueryRect,
   isIdentifiableCellSize,
   layoutSlots,
   scaleLayout,
@@ -70,21 +70,20 @@ test("查看卡组布局：10 列，主 60 格 + 额外 15 格", () => {
   assert.equal(slots.filter((slot) => slot.zone === "extra").length, 15);
 });
 
-test("插图裁剪：比例复用 ARTWORK_CROPS，输出整数且钳制在格内", () => {
-  const cell = { x: 72, y: 106, width: 50, height: 78 };
-  for (const kind of ["standard", "pendulum"] as const) {
-    const rect = cellArtworkRect(cell, kind);
-    assert.ok(Number.isInteger(rect.x) && Number.isInteger(rect.y));
-    assert.ok(Number.isInteger(rect.width) && Number.isInteger(rect.height));
-    assert.ok(rect.x >= cell.x && rect.y >= cell.y);
-    assert.ok(rect.x + rect.width <= cell.x + cell.width);
-    assert.ok(rect.y + rect.height <= cell.y + cell.height);
-    assert.ok(rect.width >= 1 && rect.height >= 1);
-  }
-  // 灵摆卡上半是刻度框，插图裁剪比标准裁剪矮一截（下边界更高）
-  const standard = cellArtworkRect(cell, "standard");
-  const pendulum = cellArtworkRect(cell, "pendulum");
-  assert.ok(pendulum.height < standard.height);
+test("查询窗：主/额外区 2026-12-24 标定值（格内相对坐标），输出整数且钳制在格内，其他分辨率等比缩放", () => {
+  // 标定样本（719×802）：主区格 50×78 → x+8、round(78/2)−21=18、38×37；额外区格 49 宽 → x 偏移 6
+  const main = cellQueryRect("main", { x: 72, y: 106, width: 50, height: 78 });
+  assert.deepEqual(main, { x: 8, y: 18, width: 38, height: 37 });
+  const extra = cellQueryRect("extra", { x: 70, y: 581, width: 49, height: 77 });
+  assert.deepEqual(extra, { x: 6, y: 18, width: 38, height: 37 });
+  // 2× 分辨率等比缩放
+  const scaled = cellQueryRect("main", { x: 0, y: 0, width: 100, height: 156 });
+  assert.deepEqual(scaled, { x: 16, y: 36, width: 76, height: 74 });
+  // 极小格钳制在格内
+  const tiny = cellQueryRect("main", { x: 0, y: 0, width: 3, height: 3 });
+  assert.ok(tiny.x >= 0 && tiny.y >= 0);
+  assert.ok(tiny.x + tiny.width <= 3 && tiny.y + tiny.height <= 3);
+  assert.ok(tiny.width >= 1 && tiny.height >= 1);
 });
 
 test("干扰区：角标与缎带矩形在格内，名条只属于额外区", () => {

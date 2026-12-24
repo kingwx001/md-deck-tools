@@ -8,8 +8,6 @@
 //   - 空格是接近纯色的深色槽（亮度标准差 ≤ 6），有卡格的亮度标准差 ≥ 40。
 // 比例改动时同步更新这里的注释与 layout.test.ts 的断言。
 
-import { ARTWORK_CROPS, cropRectPixels, type CardKind, type CropRect } from "../image/artwork.ts";
-
 /** 卡组面板截图里的区；侧卡组暂无样本，未标定 */
 export type ZoneId = "main" | "extra";
 
@@ -158,15 +156,31 @@ export function scaleLayout(layout: DeckLayout, factor: number): DeckLayout {
   return { id: layout.id, zones: { main: scaleZone(layout.zones.main), extra: scaleZone(layout.zones.extra) } };
 }
 
-/** 格内插图的裁剪比例（与参考图同一组比例，见 artwork.ts） */
-export function artworkCrop(kind: CardKind): CropRect {
-  return ARTWORK_CROPS[kind];
-}
+/** MD 卡格查询窗 Q 的标定常量（2026-12-24，719×802 样本，格宽主 50 / 额 49）。
+ *  MD 格是游戏自绘构图：名条、等级星、属性图标都嵌在格内，原画只占中部矩形；
+ *  窗锚定格垂直中心（检测行带顶/底漂 ±3px 由匹配侧平移搜索吸收），不依赖格顶边。 */
+export const QUERY_WINDOW = {
+  main: { baseWidth: 50, xOffset: 8, width: 38 },
+  extra: { baseWidth: 49, xOffset: 6, width: 38 },
+  /** 窗高（标定格宽下的像素数） */
+  height: 37,
+  /** 窗顶锚：窗顶 = round(格高/2) − halfHeightAnchor（标定格宽下） */
+  halfHeightAnchor: 21,
+} as const;
 
-/** 把格位矩形换算成插图区的整数像素矩形（钳制在格内） */
-export function cellArtworkRect(cell: PixelRect, kind: CardKind): PixelRect {
-  const box = cropRectPixels(cell.width, cell.height, ARTWORK_CROPS[kind]);
-  return { x: cell.x + box.x, y: cell.y + box.y, width: box.width, height: box.height };
+/** 标准卡格的查询窗矩形（格内局部坐标，相对格左上角，右/下边界不含；越界钳制、宽高至少 1）。
+ *  与标定不同的分辨率按 格宽/baseWidth 整体缩放（见 match.ts 的平移步长同一缩放口径）。 */
+export function cellQueryRect(zone: ZoneId, cell: PixelRect): PixelRect {
+  const q = QUERY_WINDOW[zone];
+  const scale = cell.width / q.baseWidth;
+  const width = Math.max(1, Math.round(q.width * scale));
+  const height = Math.max(1, Math.round(QUERY_WINDOW.height * scale));
+  const x = Math.min(Math.max(0, Math.round(q.xOffset * scale)), cell.width - width);
+  const y = Math.min(
+    Math.max(0, Math.round(cell.height / 2) - Math.round(QUERY_WINDOW.halfHeightAnchor * scale)),
+    cell.height - height,
+  );
+  return { x, y, width, height };
 }
 
 /** 格内一个具名干扰区的整数像素矩形（与格求交后钳制在格内；该布局没有则 null） */

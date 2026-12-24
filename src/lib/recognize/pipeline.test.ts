@@ -10,8 +10,8 @@ import { test } from "node:test";
 
 import sharp from "sharp";
 
-import { ARTWORK_CROPS, PHASH_ALGORITHM } from "../image/artwork.ts";
-import { cellOverlayRect, DECK_EDIT_LAYOUT, layoutSlots, type PixelRect } from "./layout.ts";
+import { PHASH_ALGORITHM, REFERENCE_ARTWORK_CROPS } from "../image/artwork.ts";
+import { cellOverlayRect, cellQueryRect, DECK_EDIT_LAYOUT, layoutSlots, type PixelRect } from "./layout.ts";
 import { compileIndex, loadMatchIndex, matchCell, resetMatchIndexForTests, type MatchIndex } from "./match.ts";
 import { GridDetectError, rgbaToGray709, type DetectedCell, type GridDetection, type GridDetector } from "./grid.ts";
 import { recognizeDeck, recognizeDeckWithFallback, RecognizeError, type YoloBoxSource } from "./pipeline.ts";
@@ -28,7 +28,7 @@ function fixtureIndex(entries: unknown[]): MatchIndex {
   return compileIndex({
     algorithm: PHASH_ALGORITHM,
     reference: { source: "test", width: 268, height: 391 },
-    crops: ARTWORK_CROPS,
+    crops: REFERENCE_ARTWORK_CROPS,
     entries,
   });
 }
@@ -135,25 +135,52 @@ function sampleImage(): Promise<{ data: Uint8ClampedArray; width: number; height
   return sharedSample;
 }
 
-/** 参考图 → 50×78 → JPEG q75 → 叠 UR 金缎带（与 match.test.ts 同一合成方式） */
+/** MD 框合成格：参考图 R 区（37,88–232,278）缩到 Q 窗 38×37，嵌进 50×78 深色框的 Q 窗位置
+ *  （主区 x+8、y+18），叠 UR 金缎带（在 Q 窗之外，只为贴近 MD 构图），整体 JPEG q75。
+ *  与 2026-12-24 标定后的匹配链路同构图：matchCell 裁 Q 窗 ↔ 索引条目裁 R 区。 */
 async function syntheticCell(imagePath: string): Promise<Uint8ClampedArray> {
-  const jpeg = await sharp(imagePath).resize(CELL_W, CELL_H, { fit: "fill" }).jpeg({ quality: 75 }).toBuffer();
-  const { data, info } = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.equal(info.width, CELL_W);
-  assert.equal(info.height, CELL_H);
-  const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+  const art = await sharp(imagePath)
+    .extract({ left: 37, top: 88, width: 195, height: 190 })
+    .resize(38, 37, { fit: "fill", kernel: "lanczos3" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const frame = new Uint8ClampedArray(CELL_W * CELL_H * 4);
+  for (let i = 0; i < CELL_W * CELL_H; i += 1) {
+    frame[i * 4] = 40;
+    frame[i * 4 + 1] = 40;
+    frame[i * 4 + 2] = 40;
+    frame[i * 4 + 3] = 255;
+  }
+  const q = cellQueryRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H });
+  assert.deepEqual(q, { x: 8, y: 18, width: 38, height: 37 });
+  for (let y = 0; y < q.height; y += 1) {
+    for (let x = 0; x < q.width; x += 1) {
+      const to = ((q.y + y) * CELL_W + q.x + x) * 4;
+      const from = (y * q.width + x) * 4;
+      frame[to] = art.data[from];
+      frame[to + 1] = art.data[from + 1];
+      frame[to + 2] = art.data[from + 2];
+    }
+  }
   const ribbon = cellOverlayRect("main", { x: 0, y: 0, width: CELL_W, height: CELL_H }, "ribbon");
   assert.ok(ribbon, "主区应有缎带区");
   for (let y = ribbon.y; y < ribbon.y + ribbon.height; y += 1) {
     for (let x = ribbon.x; x < ribbon.x + ribbon.width; x += 1) {
       const offset = (y * CELL_W + x) * 4;
-      pixels[offset] = 212;
-      pixels[offset + 1] = 175;
-      pixels[offset + 2] = 55;
-      pixels[offset + 3] = 255;
+      frame[offset] = 212;
+      frame[offset + 1] = 175;
+      frame[offset + 2] = 55;
+      frame[offset + 3] = 255;
     }
   }
-  return pixels;
+  const jpeg = await sharp(Buffer.from(frame.buffer, frame.byteOffset, frame.length), {
+    raw: { width: CELL_W, height: CELL_H, channels: 4 },
+  }).jpeg({ quality: 75 }).toBuffer();
+  const { data, info } = await sharp(jpeg).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, CELL_W);
+  assert.equal(info.height, CELL_H);
+  return new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
 }
 
 let sharedCell483: Promise<Uint8ClampedArray> | undefined;
@@ -327,7 +354,7 @@ test("异画格对仅主图条目的索引出未识别：变体条目是异画�
   const pixels = await syntheticCell(source);
   // 只收主图条目：控制组证明异画格不是靠主图条目碰巧确认的
   const index = fixtureIndex([{ id: main.id, kind: main.kind, hash: main.hash }]);
-  const result = matchCell(index, pixels, CELL_W, CELL_H);
+  const result = matchCell(index, "main", pixels, CELL_W, CELL_H);
   assert.equal(
     result.tier,
     "unrecognized",

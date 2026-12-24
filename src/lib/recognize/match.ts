@@ -8,8 +8,16 @@
 // 1.5 万条目暴力扫（XOR + popcount，<1ms/卡）不需要 ANN；64 位哈希拆高低两个 32 位字进 Uint32Array。
 
 import { CATALOG_PATHS } from "../catalog/paths.ts";
-import { ARTWORK_CROPS, MDM_ART_ID_PATTERN, PHASH_ALGORITHM, cropRgba, type CardKind } from "../image/artwork.ts";
+import {
+  MDM_ART_ID_PATTERN,
+  PHASH_ALGORITHM,
+  REFERENCE_ARTWORK_CROPS,
+  cropRgba,
+  cropRgbaPixels,
+  type CardKind,
+} from "../image/artwork.ts";
 import { isPhash, phash } from "../image/phash.ts";
+import { cellQueryRect, type ZoneId } from "./layout.ts";
 
 /** 汉明距离 ≤ 该值判为确定命中 */
 export const CONFIRMED_DISTANCE_MAX = 10;
@@ -77,10 +85,10 @@ export function compileIndex(value: unknown): MatchIndex {
   const crops = value.crops;
   if (
     !isRecord(crops) ||
-    !sameCrop(crops.standard, ARTWORK_CROPS.standard) ||
-    !sameCrop(crops.pendulum, ARTWORK_CROPS.pendulum)
+    !sameCrop(crops.standard, REFERENCE_ARTWORK_CROPS.standard) ||
+    !sameCrop(crops.pendulum, REFERENCE_ARTWORK_CROPS.pendulum)
   ) {
-    throw new Error("phash 索引的裁剪比例与运行时 ARTWORK_CROPS 不一致，索引需要重建");
+    throw new Error("phash 索引的裁剪比例与运行时 REFERENCE_ARTWORK_CROPS 不一致，索引需要重建");
   }
   const entries = value.entries;
   if (!Array.isArray(entries)) throw new Error("phash 索引缺少 entries 数组");
@@ -215,17 +223,32 @@ function cropAndHash(
   pixels: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
+  zone: ZoneId,
   kind: CardKind,
-  dx: number,
-  dy: number,
+  shiftX: number,
+  shiftY: number,
+  step: number,
 ): string {
-  // 平移容差：给裁剪比例加整像素偏移（比例窗在格内滑动），边缘越界由 cropRgba 收敛钳制
-  const base = ARTWORK_CROPS[kind];
-  const crop = cropRgba(pixels, width, height, {
-    left: base.left + dx / width,
-    top: base.top + dy / height,
-    right: base.right + dx / width,
-    bottom: base.bottom + dy / height,
+  if (kind === "pendulum") {
+    // 灵摆卡暂无 MD 实拍样本，沿用旧比例窗：整像素平移换算成比例偏移，越界由 cropRgba 收敛钳制
+    const base = REFERENCE_ARTWORK_CROPS.pendulum;
+    const dx = (shiftX * step) / width;
+    const dy = (shiftY * step) / height;
+    const crop = cropRgba(pixels, width, height, {
+      left: base.left + dx,
+      top: base.top + dy,
+      right: base.right + dx,
+      bottom: base.bottom + dy,
+    });
+    return phash(crop.data, crop.width, crop.height);
+  }
+  // 标准卡：Q 查询窗（layout.ts cellQueryRect）+ 整像素平移（已乘步长），越界由 cropRgbaPixels 收敛钳制
+  const win = cellQueryRect(zone, { x: 0, y: 0, width, height });
+  const crop = cropRgbaPixels(pixels, width, height, {
+    x: win.x + shiftX * step,
+    y: win.y + shiftY * step,
+    width: win.width,
+    height: win.height,
   });
   return phash(crop.data, crop.width, crop.height);
 }
@@ -246,21 +269,24 @@ const SHIFT_OFFSETS: readonly (readonly [number, number])[] = [
 
 /** 一个格像素 → 匹配结果。平移容差 + 灵摆双裁剪：每个偏移两套裁剪各搜各的段，
  * 取全偏移的最小距离（平局取更靠前的偏移 / 标准），确认档一出现立即返回。
+ * 平移步长随格宽缩放：整数格距的取整误差随列数累积，1×（格宽 50）步长 1 即旧行为，2× 步长 2。
  * altPixels 是同一格的备选像素变体（如遮蔽前的原始像素）：遮蔽块与参考图原画互为噪声，
  * 真样本 2×2 对照（2026-12-21）clean 路 41 / raw 路 49 / 并集 55 确认——两路都搜，取全局最小。 */
 export function matchCell(
   index: MatchIndex,
+  zone: ZoneId,
   pixels: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
   altPixels?: Uint8ClampedArray | Uint8Array,
 ): MatchResult {
+  const step = Math.max(1, Math.round(width / 50));
   const variants = altPixels ? [pixels, altPixels] : [pixels];
   let best: Scan | null = null;
-  for (const [dx, dy] of SHIFT_OFFSETS) {
+  for (const [shiftX, shiftY] of SHIFT_OFFSETS) {
     for (const variant of variants) {
-      const standardScan = scan(index, wordsFromHex(cropAndHash(variant, width, height, "standard", dx, dy)), 0, index.standardEnd);
-      const pendulumScan = scan(index, wordsFromHex(cropAndHash(variant, width, height, "pendulum", dx, dy)), index.standardEnd, index.entryCount);
+      const standardScan = scan(index, wordsFromHex(cropAndHash(variant, width, height, zone, "standard", shiftX, shiftY, step)), 0, index.standardEnd);
+      const pendulumScan = scan(index, wordsFromHex(cropAndHash(variant, width, height, zone, "pendulum", shiftX, shiftY, step)), index.standardEnd, index.entryCount);
       const offsetBest = pendulumScan.bestDistance < standardScan.bestDistance ? pendulumScan : standardScan;
       if (best === null || offsetBest.bestDistance < best.bestDistance) best = offsetBest;
     }
