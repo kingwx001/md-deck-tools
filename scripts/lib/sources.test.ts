@@ -163,3 +163,37 @@ test("禁限表：备用链也失败时报错同时说明两边的原因；覆�
     );
   });
 });
+
+test("MasterDuelMeta cards：按 limit/skip 翻页请求，不足一页即止，各页拼回一个数组", async (context) => {
+  await withTempDir(context, async (cacheDir) => {
+    const MDM = SOURCES.mdmMeta;
+    const firstPage = Array.from({ length: 3000 }, (_, i) => ({ index: i }));
+    const secondPage = Array.from({ length: 2 }, (_, i) => ({ index: 3000 + i }));
+    const first = `${MDM.url}?limit=3000&skip=0`;
+    const second = `${MDM.url}?limit=3000&skip=3000`;
+    const { fetch, calls } = stubFetch({ [first]: JSON.stringify(firstPage), [second]: JSON.stringify(secondPage) });
+
+    const loaded = await loadSource(MDM, { cacheDir, env: {}, fetch });
+    assert.equal(loaded.url, MDM.url);
+    assert.deepEqual(JSON.parse(loaded.body), [...firstPage, ...secondPage]);
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [first, second],
+    );
+  });
+});
+
+test("MasterDuelMeta cards：响应不是数组或不是 JSON 时报错并带页码", async (context) => {
+  await withTempDir(context, async (cacheDir) => {
+    const MDM = SOURCES.mdmMeta;
+    const first = `${MDM.url}?limit=3000&skip=0`;
+    await assert.rejects(
+      loadSource(MDM, { cacheDir, env: {}, fetch: stubFetch({ [first]: '{"not":"array"}' }).fetch }),
+      /第 1 页的响应不是数组/,
+    );
+    await assert.rejects(
+      loadSource(MDM, { cacheDir, env: {}, fetch: stubFetch({ [first]: "oops" }).fetch }),
+      /第 1 页不是合法 JSON/,
+    );
+  });
+});

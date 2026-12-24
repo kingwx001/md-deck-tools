@@ -1,4 +1,4 @@
-// 卡片库构建：读取三个数据源 → 合并 → 写出 public/data/ 下的三个产物，并输出构建报告。
+// 卡片库构建：读取四个数据源 → 合并 → 写出 public/data/ 下的产物与缓存目录里的变体表，并输出构建报告。
 // 产物先全部写成临时文件，再逐个改名；中途出错时原有产物保持原样。
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -30,12 +30,16 @@ export type BuildCardsResult = {
 };
 
 export async function buildCards(options: BuildCardsOptions = {}): Promise<BuildCardsResult> {
-  const [ygoprodeck, masterDuel, banlistSource] = await loadAll(["ygoprodeck", "masterDuel", "banlist"], options);
+  const [ygoprodeck, masterDuel, banlistSource, mdmMeta] = await loadAll(
+    ["ygoprodeck", "masterDuel", "banlist", "mdmMeta"],
+    options,
+  );
 
-  const { cards, banlist, texts, cardStats, artVariants, report } = mergeCards({
+  const { cards, banlist, texts, cardStats, artVariants, mdmArtVariants, report } = mergeCards({
     ygoprodeck: parseJson(ygoprodeck, SOURCES.ygoprodeck),
     masterDuelRaw: parseJson(masterDuel, SOURCES.masterDuel),
     banlist: parseJson(banlistSource, SOURCES.banlist),
+    masterDuelMeta: parseJson(mdmMeta, SOURCES.mdmMeta),
   });
   const version = computeCatalogVersion(cards, banlist, cardStats);
   const generatedAt = (options.now ?? (() => new Date()))().toISOString();
@@ -49,14 +53,15 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
 
   const publicDir = options.publicDir ?? DEFAULT_PUBLIC_DIR;
   // 变体表是 build-phash 的中间输入（公共产物无需携带），写进抓取缓存目录
-  const artVariantsPath = join(options.cacheDir ?? DEFAULT_CACHE_DIR, "art-variants.json");
+  const cacheDir = options.cacheDir ?? DEFAULT_CACHE_DIR;
   const files: ReadonlyArray<readonly [path: string, content: string]> = [
     [join(publicDir, CATALOG_PATHS.cards), `${JSON.stringify(cards)}\n`],
     [join(publicDir, CATALOG_PATHS.banlist), `${JSON.stringify(banlist)}\n`],
     [join(publicDir, CATALOG_PATHS.cardTexts), `${JSON.stringify(texts)}\n`],
     [join(publicDir, CATALOG_PATHS.cardStats), `${JSON.stringify(cardStats)}\n`],
     [join(publicDir, CATALOG_PATHS.manifest), `${JSON.stringify(manifest, null, 2)}\n`],
-    [artVariantsPath, `${JSON.stringify(artVariants)}\n`],
+    [join(cacheDir, "art-variants.json"), `${JSON.stringify(artVariants)}\n`],
+    [join(cacheDir, "mdm-art-variants.json"), `${JSON.stringify(mdmArtVariants)}\n`],
   ];
   await writeAllAtomically(files);
 
@@ -71,6 +76,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
       { label: SOURCES.ygoprodeck.label, count: report.sourceCounts.ygoprodeck, loaded: ygoprodeck },
       { label: SOURCES.masterDuel.label, count: report.sourceCounts.masterDuel, loaded: masterDuel },
       { label: SOURCES.banlist.label, count: report.sourceCounts.banlist, loaded: banlistSource },
+      { label: SOURCES.mdmMeta.label, count: report.sourceCounts.masterDuelMeta, loaded: mdmMeta },
     ],
   })) {
     log(line);
@@ -78,7 +84,7 @@ export async function buildCards(options: BuildCardsOptions = {}): Promise<Build
   return { manifest, files: files.map(([path]) => path), report };
 }
 
-/** 三个数据源并行读取；有失败的等到全部结束后把原因一起报出来 */
+/** 数据源并行读取；有失败的等到全部结束后把原因一起报出来 */
 async function loadAll(sources: readonly (keyof typeof SOURCES)[], options: LoadSourceOptions): Promise<LoadedSource[]> {
   const settled = await Promise.allSettled(sources.map((key) => loadSource(SOURCES[key], options)));
   const loaded: LoadedSource[] = [];
@@ -137,6 +143,9 @@ export function formatBuildReport(context: ReportContext): string[] {
     `  卡牌文本 ${formatCount(Object.keys(context.texts).length)} 条：MD 卡池的简中效果文本`,
     `  卡面数值 ${formatCount(Object.keys(context.cardStats).length)} 条：种族 / 属性 / 等级 / 攻守 / 连接 / 刻度`,
     `  变体卡图 ${formatCount(report.stats.variantCardCount)} 张卡：MD 异画 / 出框参考图 id（build-phash 据此加算变体哈希）`,
+    `  MDM 补充异画 ${formatCount(report.mdmArt.added)} 张图 / ${formatCount(report.mdmArt.cards)} 张卡：` +
+      `与 YGOPRODeck 变体重叠 ${formatCount(report.mdmArt.duplicates)}、不在卡池 ${formatCount(report.mdmArt.unknownCards)}、` +
+      `字段非法 ${formatCount(report.mdmArt.invalid)}`,
     "数据源",
     ...context.sources.map(
       ({ label, count, loaded }) => `  ${label}：${formatCount(count)} 条，${describeLoaded(loaded)}`,

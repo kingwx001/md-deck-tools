@@ -19,8 +19,8 @@ import { CardImage } from "../cards/CardImage.tsx";
 /** 详情面板的选中来源：确认卡行只带卡号；候选格再带格位与候选列表（供面板里就地换选） */
 export type CardDetailSelection = {
   cardId: number;
-  /** 异画 / 出框卡图 image id：确认档命中变体时带上，大图直接显示那张画；主图或手选不带 */
-  artId?: number | null;
+  /** 变体卡图 id（数字 = YGOPRODeck image id，字符串 = MDM 补充异画）：确认档命中变体时带上，大图直接显示那张画；主图或手选不带 */
+  artId?: number | string | null;
   /** 候选格才带：面板据此展示「候选匹配」区 */
   cellIndex?: number;
   candidates?: readonly MatchCandidate[];

@@ -1,20 +1,24 @@
-// pHash 参考索引的构建：读卡片库与变体表 → 逐张下载主图与变体参考小图（缓存、并发受限、失败重试）
+// pHash 参考索引的构建：读卡片库与两张变体表 → 逐张下载主图与变体参考小图（缓存、并发受限、失败重试）
 // → 解码并裁出插图 → 计算 pHash → 自检 → 写出 public/data/phash-index.json。产物里没有时间戳，同样的输入得到逐字节相同的文件。
 //
-// 每张卡一条主图条目；art-variants.json 里的每张变体图（MD 异画 / 出框卡的卡图，image id 与 MDM konamiID 一致）
-// 额外加一条带 art 的条目。参考图 404 只写进报告、索引里跳过该条；网络错误、5xx、解码失败这类「下次再跑可能就好了」
+// 每张卡一条主图条目；两张变体表里的每张变体图额外加一条带 art 的条目：
+//   art-variants.json     数字 image id（MD 异画 / 出框，YGOPRODeck 卡图，与 MDM konamiID 一致）
+//   mdm-art-variants.json 字符串 _id（MDM 补充异画，imgserv 图源）
+// 参考图 404 只写进报告、索引里跳过该条；网络错误、5xx、解码失败这类「下次再跑可能就好了」
 // 的问题视为构建失败：不覆盖已有索引，重跑时已下载的图从缓存续上。
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
-import { cardImageFallbackUrl } from "../../src/lib/catalog/image-sources.ts";
+import { cardImageFallbackUrl, mdmArtHashUrl } from "../../src/lib/catalog/image-sources.ts";
 import {
   ARTWORK_CROPS,
+  MDM_ART_ID_PATTERN,
   PHASH_ALGORITHM,
   REFERENCE_IMAGE,
   cardKindOfType,
+  compareArtValues,
   cropRgba,
   type CardKind,
   type PhashIndex,
@@ -46,7 +50,7 @@ export type BuildPhashOptions = {
   log?: (line: string) => void;
 };
 
-export type SkippedCard = { id: number; /** 变体参考图的 image id；主图条目没有此字段 */ art?: number; error: string };
+export type SkippedCard = { id: number; /** 变体参考图的 id：数字 = YGOPRODeck image id，字符串 = MDM 图 id；主图条目没有此字段 */ art?: number | string; error: string };
 
 export type BuildPhashStats = {
   total: number;
@@ -93,7 +97,7 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
   const publicDir = options.publicDir ?? DEFAULT_PUBLIC_DIR;
   const cacheDir = options.cacheDir ?? DEFAULT_CACHE_DIR;
   const cards = await readCatalogCards(join(publicDir, CATALOG_PATHS.cards));
-  const artVariants = await readArtVariants(cacheDir, options.onWarning);
+  const variants = await readArtVariants(cacheDir, options.onWarning);
   const fetchOptions = {
     cacheDir: join(cacheDir, "cards_small"),
     retries: DOWNLOAD_RETRIES,
@@ -103,11 +107,12 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
     fetch: options.fetch,
     onWarning: options.onWarning,
   };
-  // 任务 = 每张卡的主图 + art-variants.json 里该卡的每张变体图；变体 404 只跳过该变体
-  const tasks: HashTask[] = cards.flatMap((card) => {
-    const arts = artVariants.get(card.id) ?? [];
-    return [{ card, art: null }, ...arts.map((art) => ({ card, art }))];
-  });
+  // 任务 = 每张卡的主图 + 两张变体表里该卡的每张变体图；变体 404 只跳过该变体
+  const tasks: HashTask[] = cards.flatMap((card) => [
+    { card, art: null },
+    ...(variants.numeric.get(card.id) ?? []).map((art) => ({ card, art })),
+    ...(variants.mdm.get(card.id) ?? []).map((art) => ({ card, art })),
+  ]);
   const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_CONCURRENCY));
   const log = options.log ?? ((line: string) => console.log(line));
 
@@ -157,8 +162,8 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
     throw new Error("一张参考图都没取到，本次不写索引");
   }
 
-  // 确定性排序：卡号升序，同卡号主条目（无 art）在最前、变体按 image id 升序
-  entries.sort((a, b) => a.id - b.id || (a.art ?? -1) - (b.art ?? -1));
+  // 确定性排序：卡号升序，同卡号主条目在最前、数字变体按 image id 升序、字符串变体按字典序在后
+  entries.sort((a, b) => a.id - b.id || compareArtValues(a.art, b.art));
   stats.hashed = entries.length;
   const kinds = new Map(cards.map((card) => [card.id, cardKindOfType(card.type)] as const));
   for (const entry of entries) {
@@ -190,15 +195,24 @@ export async function buildPhashIndex(options: BuildPhashOptions = {}): Promise<
   return { index, file, missing, stats, elapsedMs };
 }
 
-type HashTask = { card: CatalogCardRef; art: number | null };
+type HashTask = { card: CatalogCardRef; art: number | string | null };
 
-function describeTask(task: { id: number; art?: number }): string {
+function describeTask(task: { id: number; art?: number | string }): string {
   return task.art === undefined ? String(task.id) : `${task.id}/${task.art}`;
 }
 
-/** 读 build-cards 写进缓存目录的变体表（卡号 → 变体 image id）；文件缺失时告警并按无变体继续 */
-async function readArtVariants(cacheDir: string, onWarning?: (message: string) => void): Promise<Map<number, number[]>> {
-  const path = join(cacheDir, "art-variants.json");
+/** 两张变体表：数字 image id（YGOPRODeck）与字符串 _id（MDM 补充异画） */
+type ArtVariants = { numeric: Map<number, number[]>; mdm: Map<number, string[]> };
+
+/** 读 build-cards 写进缓存目录的两张变体表（卡号 → 变体图 id）；单张表缺失时告警并按无该类变体继续 */
+async function readArtVariants(cacheDir: string, onWarning?: (message: string) => void): Promise<ArtVariants> {
+  return {
+    numeric: await readNumericVariants(join(cacheDir, "art-variants.json"), onWarning),
+    mdm: await readMdmVariants(join(cacheDir, "mdm-art-variants.json"), onWarning),
+  };
+}
+
+async function readNumericVariants(path: string, onWarning?: (message: string) => void): Promise<Map<number, number[]>> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await readFile(path, "utf8"));
@@ -221,6 +235,31 @@ async function readArtVariants(cacheDir: string, onWarning?: (message: string) =
   return variants;
 }
 
+async function readMdmVariants(path: string, onWarning?: (message: string) => void): Promise<Map<number, string[]>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(path, "utf8"));
+  } catch (cause) {
+    onWarning?.(
+      `MDM 补充异画表 ${path} 读不到（${describe(cause)}），本次不算补充异画哈希；先运行 pnpm data:build 生成`,
+    );
+    return new Map();
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`MDM 补充异画表 ${path} 不是对象；先运行 pnpm data:build 重新生成`);
+  }
+  const variants = new Map<number, string[]>();
+  for (const [key, value] of Object.entries(parsed)) {
+    const id = Number(key);
+    if (!Number.isInteger(id) || id <= 0 || !Array.isArray(value)) {
+      throw new Error(`MDM 补充异画表 ${path} 的 ${JSON.stringify(key)} 条目不合法；先运行 pnpm data:build 重新生成`);
+    }
+    const arts = value.filter((art): art is string => typeof art === "string" && MDM_ART_ID_PATTERN.test(art));
+    if (arts.length > 0) variants.set(id, arts);
+  }
+  return variants;
+}
+
 type CardOutcome =
   | { ok: true; entry: PhashIndexEntry; fromCache: boolean }
   | { ok: false; error: string; /** 参考图确实不存在（404）而不是网络问题 */
@@ -232,9 +271,12 @@ async function processImage(
 ): Promise<CardOutcome> {
   const { card, art } = task;
   const kind = cardKindOfType(card.type);
-  const imageId = art ?? card.id;
-  const url = cardImageFallbackUrl(imageId);
-  const location = { cacheDir: fetchOptions.cacheDir, cacheKey: `${imageId}.jpg` };
+  // MDM 补充异画走 imgserv（源图 webp），数字变体与主图走 YGOPRODeck 小图（jpg）——缓存后缀跟着图源走
+  const url = typeof art === "string" ? mdmArtHashUrl(art) : cardImageFallbackUrl(art ?? card.id);
+  const location = {
+    cacheDir: fetchOptions.cacheDir,
+    cacheKey: typeof art === "string" ? `${art}.webp` : `${art ?? card.id}.jpg`,
+  };
   try {
     const fetched = await cachedFetchBytes(url, { ...fetchOptions, cacheKey: location.cacheKey });
     if (!fetched.ok) return { ok: false, error: fetched.error, missing: fetched.status === 404 };
@@ -248,7 +290,7 @@ async function processImage(
   }
 }
 
-/** 自检：条目数、哈希格式、类别、（卡号, 变体）非降序——同卡号主条目在最前、变体 image id 严格升序。
+/** 自检：条目数、哈希格式、类别、（卡号, 变体）非降序——同卡号主条目在最前、变体按 compareArtValues 严格升序。
  *  返回发现的问题，空数组表示通过 */
 export function checkPhashIndex(
   index: PhashIndex,
@@ -259,20 +301,24 @@ export function checkPhashIndex(
     problems.push(`条目数 ${index.entries.length} 不等于取得参考图的卡片数 ${expected.count}`);
   }
   let previousId = Number.NEGATIVE_INFINITY;
-  let previousArt = Number.NEGATIVE_INFINITY;
+  let previousArt: number | string | undefined;
+  let hasPrevious = false;
   for (const entry of index.entries) {
     if (!isPhash(entry.hash)) problems.push(`${entry.id} 的哈希 ${JSON.stringify(entry.hash)} 不是 16 位十六进制`);
-    if (entry.art !== undefined && (!Number.isInteger(entry.art) || entry.art <= 0)) {
+    if (typeof entry.art === "number" && (!Number.isInteger(entry.art) || entry.art <= 0)) {
       problems.push(`${entry.id} 的变体 image id ${JSON.stringify(entry.art)} 不是正整数`);
+    }
+    if (typeof entry.art === "string" && !MDM_ART_ID_PATTERN.test(entry.art)) {
+      problems.push(`${entry.id} 的 MDM 变体图 id ${JSON.stringify(entry.art)} 不是 URL 安全的 id`);
     }
     const expectedKind = expected.kindOf(entry.id);
     if (entry.kind !== expectedKind) problems.push(`${entry.id} 的类别是 ${entry.kind}，应为 ${expectedKind}`);
-    const art = entry.art ?? -1; // 主条目排同卡号最前
-    if (entry.id < previousId || (entry.id === previousId && art <= previousArt)) {
-      problems.push(`条目没有按（卡号, 变体）升序：${describeTask({ id: previousId, art: previousArt === -1 ? undefined : previousArt })} 之后出现 ${describeTask(entry)}`);
+    if (hasPrevious && (entry.id < previousId || (entry.id === previousId && compareArtValues(entry.art, previousArt) <= 0))) {
+      problems.push(`条目没有按（卡号, 变体）升序：${describeTask({ id: previousId, art: previousArt })} 之后出现 ${describeTask(entry)}`);
     }
     previousId = entry.id;
-    previousArt = art;
+    previousArt = entry.art;
+    hasPrevious = true;
   }
   return problems;
 }

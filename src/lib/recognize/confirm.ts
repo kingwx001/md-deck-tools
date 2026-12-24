@@ -16,8 +16,8 @@ export type ConfirmRow =
   | {
       kind: "card";
       cardId: number;
-      /** 行内首个非空的变体卡图 id（异画 / 出框），全主图或来自手选时为 null；仅用于展示 */
-      artId: number | null;
+      /** 行内首个非空的变体卡图 id（数字 = YGOPRODeck，字符串 = MDM 补充异画），全主图或来自手选时为 null；仅用于展示 */
+      artId: number | string | null;
       count: number;
       picked: boolean;
     }
@@ -50,7 +50,7 @@ function mergeCard(
   rows: ConfirmRow[],
   byCard: Map<number, number>,
   cardId: number,
-  artId: number | null,
+  artId: number | string | null,
   picked: boolean,
 ): void {
   const at = byCard.get(cardId);

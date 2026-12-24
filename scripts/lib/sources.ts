@@ -65,6 +65,29 @@ async function fetchOrThrow(
   return { body: outcome.body, url };
 }
 
+/** MDM cards API 的单页上限（2026-12-24 实测再大被截断成 3000） */
+const MDM_META_PAGE_LIMIT = 3000;
+
+/** MasterDuelMeta cards：响应是纯数组（无包装），按 ?limit=3000&skip=N 翻页，返回不足一页即最后一页；
+ *  全量约 1.5 万条、6 页。这里把各页拼回一个数组再交给缓存 */
+async function fetchMdmMeta(context: SourceContext): Promise<FetchedContent> {
+  const pages: unknown[][] = [];
+  for (let skip = 0; ; skip += MDM_META_PAGE_LIMIT) {
+    const separator = context.url.includes("?") ? "&" : "?";
+    const page = await fetchOrThrow(`${context.url}${separator}limit=${MDM_META_PAGE_LIMIT}&skip=${skip}`, context);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(page.body);
+    } catch (cause) {
+      throw new Error(`MDM 第 ${pages.length + 1} 页不是合法 JSON（${describe(cause)}）`);
+    }
+    if (!Array.isArray(parsed)) throw new Error(`MDM 第 ${pages.length + 1} 页的响应不是数组`);
+    pages.push(parsed);
+    if (parsed.length < MDM_META_PAGE_LIMIT) break;
+  }
+  return { body: JSON.stringify(pages.flat()), url: context.url };
+}
+
 export const SOURCES = {
   ygoprodeck: {
     label: "YGOPRODeck cardinfo",
@@ -89,6 +112,14 @@ export const SOURCES = {
     url: "https://dawnbrandbots.github.io/yaml-yugi-limit-regulation/master-duel/current.vector.json",
     timeoutMs: 60_000,
     fetch: fetchBanlist,
+  } satisfies SourceDefinition,
+  mdmMeta: {
+    label: "MasterDuelMeta cards",
+    env: "MDT_SOURCE_MDM_META",
+    cacheKey: "mdm-meta-cards.json",
+    url: "https://masterduelmeta.com/api/v1/cards",
+    timeoutMs: 120_000,
+    fetch: fetchMdmMeta,
   } satisfies SourceDefinition,
 };
 

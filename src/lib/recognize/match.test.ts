@@ -20,10 +20,13 @@ import { cellOverlayRect } from "./layout.ts";
 import {
   CANDIDATE_LIMIT,
   CONFIRMED_DISTANCE_MAX,
+  CONFIRMED_DISTANCE_SOFT_MAX,
+  CONFIRMED_MARGIN_MIN,
   compileIndex,
   loadMatchIndex,
   matchCell,
   matchHash,
+  promoteClearWinner,
   resetMatchIndexForTests,
   type MatchIndex,
 } from "./match.ts";
@@ -105,17 +108,23 @@ test("compileIndex：变体条目的 art 进 arts 平行数组，非法 art 拒�
     fixtureIndex([
       { id: 14558127, kind: "standard", hash: QUERY },
       { id: 14558127, art: 14558128, kind: "standard", hash: hashWithBits([0]) },
+      { id: 72270339, art: "67b477a7187b489cb6d1d29d", kind: "standard", hash: hashWithBits([1]) },
       { id: 1002, kind: "pendulum", hash: hashWithBits([32]) },
     ]),
   );
-  assert.deepEqual(index.ids, [14558127, 14558127, 1002]);
-  assert.deepEqual(index.arts, [null, 14558128, null], "art 与 ids 平行，主图条目为 null");
-  assert.equal(index.standardEnd, 2);
-  for (const bad of [0, -5, 1.5, "14558128"]) {
+  assert.deepEqual(index.ids, [14558127, 14558127, 72270339, 1002]);
+  assert.deepEqual(
+    index.arts,
+    [null, 14558128, "67b477a7187b489cb6d1d29d", null],
+    "art 与 ids 平行：数字 image id 与字符串 MDM 图 id 都原样进数组",
+  );
+  assert.equal(index.standardEnd, 3);
+  // 数字变体要为正整数；字符串变体（MDM 图 id，要拼进 imgserv 地址）只放行 URL 安全字符
+  for (const bad of [0, -5, 1.5, "14558128/evil", "", "x".repeat(65)]) {
     assert.throws(
       () => compileIndex(fixtureIndex([{ id: 1, art: bad, kind: "standard", hash: QUERY }])),
       /变体/,
-      `art=${String(bad)} 应拒收`,
+      `art=${JSON.stringify(bad)} 应拒收`,
     );
   }
 });
@@ -214,6 +223,36 @@ test("matchHash range：限定灵摆段检索（灵摆双裁剪的基础）", ()
     { tier: "confirmed", cardId: 1004, artId: null, distance: 1 },
     "限定灵摆段后应命中灵摆条目而不是标准段",
   );
+});
+
+// ---- 显著领先升级（镜碎等工艺卡面的候选档回确认档通道） ----
+
+const candidatesResult = (distances: [number, number], artIds: [number | null, number | null] = [null, null]) => ({
+  tier: "candidates" as const,
+  bestDistance: Math.min(...distances),
+  candidates: distances.map((distance, i) => ({ cardId: 9000 + i, distance, artId: artIds[i] })),
+});
+
+test("promoteClearWinner：第一名 ≤14 且领先 ≥3 直接确认，artId 随之透传", () => {
+  const promoted = promoteClearWinner(candidatesResult([11, 15]));
+  assert.deepEqual(promoted, { tier: "confirmed", cardId: 9000, distance: 11, artId: null });
+  const withArt = promoteClearWinner(candidatesResult([14, 17], [14558128, null]));
+  assert.deepEqual(withArt, { tier: "confirmed", cardId: 9000, distance: 14, artId: 14558128 }, "边界：14/17 恰好过线");
+});
+
+test("promoteClearWinner：不够格的候选保持原样（边界逐一拒升）", () => {
+  const unchanged = (result: ReturnType<typeof candidatesResult>, why: string) => {
+    const out = promoteClearWinner(result);
+    assert.strictEqual(out, result, why);
+  };
+  unchanged(candidatesResult([CONFIRMED_DISTANCE_SOFT_MAX + 1, CONFIRMED_DISTANCE_SOFT_MAX + 4]), "第一名 15 越过软线 14");
+  unchanged(candidatesResult([12, 14]), `领先 ${CONFIRMED_MARGIN_MIN - 1} 位不够（近似卡对打平的形状）`);
+  unchanged(
+    { tier: "candidates", bestDistance: 12, candidates: [{ cardId: 9000, distance: 12, artId: null }] },
+    "只有一个候选没有第二名可比",
+  );
+  assert.strictEqual(promoteClearWinner({ tier: "confirmed", cardId: 1, distance: 0, artId: null }).tier, "confirmed");
+  assert.strictEqual(promoteClearWinner({ tier: "unrecognized", bestDistance: 30 }).tier, "unrecognized");
 });
 
 // ---- 加载器（注入 readFile 支撑的 fetch，走真索引） ----

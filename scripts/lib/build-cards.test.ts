@@ -1,4 +1,4 @@
-// 构建脚本的测试：用三个本地副本当数据源，验证产物内容、版本号稳定性，
+// 构建脚本的测试：用四个本地副本当数据源，验证产物内容、版本号稳定性，
 // 以及数据源失败时以非零退出码结束且不碰已有产物。命令行入口用子进程真跑一遍。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -41,6 +41,14 @@ const MASTER_DUEL_FIXTURE = [
   { title: "Ghost (Master Duel)", en_name: "Ghost", sc_name: "幽灵", rarity: "N", sc_text: "未匹配到卡片库的条目。" },
 ];
 const BANLIST_FIXTURE = { date: "2026-12-04", regulation: { 4007: 0, 22: 1, 9999: 2 } };
+const MDM_META_FIXTURE = [
+  { _id: "zzz-linkuriboh", konamiID: "20000004", alternateArt: true }, // 数字字符串密码（真数据形态）= 卡 20000004 的主图 id
+  { _id: "aaa-linkuriboh", konamiID: "20000004", alternateArt: true }, // 同卡第二张，字典序排前
+  { _id: "mdm-dup", konamiID: 89631140, alternateArt: true }, // 密码 = 已有 YGOPRODeck 变体 image id，不重复算
+  { _id: "mdm-unknown", konamiID: 99999999, alternateArt: true }, // 密码解不出任何 image id
+  { _id: "bad/id", konamiID: 89631139, alternateArt: true }, // 图 id 带 URL 不安全字符
+  { _id: "mdm-off", konamiID: "20000004", alternateArt: false }, // 非 alternateArt，整体不算
+];
 
 type Workspace = { dir: string; publicDir: string; cacheDir: string; env: Record<string, string> };
 
@@ -53,10 +61,11 @@ async function withWorkspace(context: TestContext, run: (workspace: Workspace) =
       await writeFile(join(sources, name), JSON.stringify(value), "utf8");
       return join(sources, name);
     };
-    const [ygoprodeck, masterDuel, banlist] = await Promise.all([
+    const [ygoprodeck, masterDuel, banlist, mdmMeta] = await Promise.all([
       write("cardinfo.json", YGOPRODECK_FIXTURE),
       write("master-duel-raw.json", MASTER_DUEL_FIXTURE),
       write("banlist.json", BANLIST_FIXTURE),
+      write("mdm-meta-cards.json", MDM_META_FIXTURE),
     ]);
     await run({
       dir,
@@ -66,6 +75,7 @@ async function withWorkspace(context: TestContext, run: (workspace: Workspace) =
         [SOURCES.ygoprodeck.env]: ygoprodeck,
         [SOURCES.masterDuel.env]: masterDuel,
         [SOURCES.banlist.env]: banlist,
+        [SOURCES.mdmMeta.env]: mdmMeta,
       },
     });
   } finally {
@@ -110,7 +120,11 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
       log: (line) => lines.push(line),
     });
 
-    assert.deepEqual(files, [...Object.values(artifactPaths(publicDir)), join(cacheDir, "art-variants.json")]);
+    assert.deepEqual(files, [
+      ...Object.values(artifactPaths(publicDir)),
+      join(cacheDir, "art-variants.json"),
+      join(cacheDir, "mdm-art-variants.json"),
+    ]);
     assert.deepEqual(JSON.parse(await readFile(artifactPaths(publicDir).manifest, "utf8")), {
       version: manifest.version,
       generatedAt: "2026-12-21T08:00:00.000Z",
@@ -162,6 +176,11 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
     const artVariants = JSON.parse(await readFile(join(cacheDir, "art-variants.json"), "utf8")) as Record<string, number[]>;
     assert.deepEqual(artVariants, { "89631139": [89631140, 89631141] });
 
+    // MDM 补充异画表：键是卡号（密码 "20000004" = 主图 id，解出卡 20000004），图 id 字典序；重叠 / 不在卡池 / 非法只进报告
+    const mdmArtVariants = JSON.parse(await readFile(join(cacheDir, "mdm-art-variants.json"), "utf8")) as Record<string, string[]>;
+    assert.deepEqual(mdmArtVariants, { "20000004": ["aaa-linkuriboh", "zzz-linkuriboh"] });
+    assert.deepEqual(report.mdmArt, { added: 2, cards: 1, duplicates: 1, unknownCards: 1, invalid: 1 });
+
     // 报告列出未匹配、重名、没有对应卡号的禁限条目
     assert.ok(lines.includes(`卡片库 ${manifest.version}（生成于 2026-12-21T08:00:00.000Z）`), lines.join("\n"));
     assert.ok(lines.includes("  卡片 4 张：Master Duel 卡池 1 张，额外卡组 1 张"), lines.join("\n"));
@@ -169,6 +188,7 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
     assert.ok(lines.includes("  卡牌文本 1 条：MD 卡池的简中效果文本"), lines.join("\n"));
     assert.ok(lines.includes("  卡面数值 4 条：种族 / 属性 / 等级 / 攻守 / 连接 / 刻度"), lines.join("\n"));
     assert.ok(lines.includes("  变体卡图 1 张卡：MD 异画 / 出框参考图 id（build-phash 据此加算变体哈希）"), lines.join("\n"));
+    assert.ok(lines.includes("  MDM 补充异画 2 张图 / 1 张卡：与 YGOPRODeck 变体重叠 1、不在卡池 1、字段非法 1"), lines.join("\n"));
     assert.ok(lines.includes("  未匹配的 MD 条目（1）"), lines.join("\n"));
     assert.ok(lines.includes("    Ghost (Master Duel)：卡片库里没有叫 Ghost 的卡"), lines.join("\n"));
     assert.ok(lines.includes("  英文名相同的记录（1）"), lines.join("\n"));
@@ -185,7 +205,7 @@ test("写出 cards.json、banlist.json、card-texts.json、manifest.json，并�
 test("连续两次构建 version 相同而生成时间不同；改动一条记录后 version 变化；刷新失败时回退旧缓存", async (context) => {
   await withWorkspace(context, async ({ publicDir, cacheDir, env }) => {
     const first = await buildCards({ publicDir, cacheDir, env, fetch: offlineFetch, log: noop, now: () => new Date("2026-12-21T08:00:00Z") });
-    // 不带环境变量：三个数据源都从缓存读
+    // 不带环境变量：四个数据源都从缓存读
     const second = await buildCards({ publicDir, cacheDir, fetch: offlineFetch, log: noop, now: () => new Date("2026-12-22T08:00:00Z") });
     assert.equal(second.manifest.version, first.manifest.version);
     assert.equal(second.manifest.generatedAt, "2026-12-22T08:00:00.000Z");
@@ -219,8 +239,8 @@ test("连续两次构建 version 相同而生成时间不同；改动一条记�
     const warnings: string[] = [];
     const refreshed = await buildCards({ publicDir, cacheDir, refresh: true, fetch: failingFetch, log: noop, onWarning: (message) => warnings.push(message) });
     assert.equal(refreshed.manifest.version, third.manifest.version);
-    // 三个数据源各告警一次；先后取决于文件读取完成顺序，不固定
-    assert.equal(warnings.length, 3);
+    // 四个数据源各告警一次；先后取决于文件读取完成顺序，不固定
+    assert.equal(warnings.length, 4);
     assert.ok(warnings.some((message) => /YGOPRODeck cardinfo：重新抓取失败（HTTP 503），改用 .* 的旧缓存/.test(message)), warnings.join("\n"));
     assert.ok(warnings.some((message) => /yaml-yugi-limit-regulation master-duel：重新抓取失败（GitHub Pages 失败（HTTP 503）/.test(message)), warnings.join("\n"));
     assert.ok(warnings.some((message) => /yaml-yugi master-duel-raw：/.test(message)), warnings.join("\n"));

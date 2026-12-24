@@ -28,6 +28,7 @@ type Fixture = {
   ygoprodeck: { data: Record<string, unknown>[] };
   masterDuelRaw: unknown[];
   banlist: { date: string; regulation: Record<string, unknown> };
+  masterDuelMeta?: unknown;
 };
 
 function fixture(): Fixture {
@@ -92,7 +93,7 @@ test("按规范化英文名连接 MD 整包：稀有度、简中名、卡文进�
   // 卡号唯一，按 id 升序
   assert.deepEqual(cards.map((card) => card.id), [20000002, 20000003, 20000004, 20000005, 20000006, BLUE_EYES]);
   assert.deepEqual(report.stats, { cardCount: 6, mdCardCount: 4, extraCardCount: 1, banlistEntries: 2, variantCardCount: 0 });
-  assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 5, banlist: 4 });
+  assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 5, banlist: 4, masterDuelMeta: 0 });
 
   // MD 主条目的简中卡文按卡号升序落键；没连到 MD（20000005）或缺 sc_text（20000002）的卡不出现
   assert.deepEqual(texts, {
@@ -339,7 +340,7 @@ test("缺字段：可选字段缺失时留空并计数；缺卡号或英文名�
     "master-duel.sc_name": 1,
     "master-duel.sc_text": 1,
   });
-  assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 3, banlist: 4 });
+  assert.deepEqual(report.sourceCounts, { ygoprodeck: 6, masterDuel: 3, banlist: 4, masterDuelMeta: 0 });
 });
 
 test("禁限表：按 Konami ID 映射到卡号，带来源与日期；无对应卡号或取值非法的条目写进报告", () => {
@@ -442,4 +443,40 @@ test("数据源结构不符时抛出错误并指出是哪个数据源", () => {
     /数据源结构不符：禁限表.*date/,
   );
   assert.throws(() => mergeCards({ ...fixture(), banlist: { date: "2026-12-04" } }), /数据源结构不符：禁限表.*regulation/);
+});
+
+test("MDM 补充异画：alternateArt 条目按密码（真数据为数字字符串）解出卡号聚成补充表，重叠 / 不在卡池 / 字段非法分流进报告", () => {
+  const input = fixture();
+  // 给青眼补一张 YGOPRODeck 变体图（image id 4007 = 它的密码）→ MDM 里 konamiID 4007 的条目算重叠
+  input.ygoprodeck.data[0] = ygoprodeckCard(BLUE_EYES, "Blue-Eyes White Dragon", {
+    type: "Normal Monster",
+    misc_info: [{ konami_id: 4007 }],
+    card_images: [{ id: BLUE_EYES }, { id: 4007 }],
+  });
+  input.masterDuelMeta = [
+    { _id: "zzz-second", konamiID: "20000002", alternateArt: true }, // 数字字符串密码（真数据形态）= 卡 20000002 的主图 id
+    { _id: "aaa-first", konamiID: "20000002", alternateArt: true }, // 同卡第二张，字典序排前
+    { _id: "mdm-covered", konamiID: 4007, alternateArt: true }, // 密码 = 已有 YGOPRODeck 变体 id（灰流丽形态），不重复算
+    { _id: "mdm-unknown", konamiID: 99999999, alternateArt: true }, // 密码解不出任何 image id
+    { _id: "bad/id", konamiID: 3, alternateArt: true }, // 图 id 带 URL 不安全字符
+    { konamiID: 3, alternateArt: true }, // 缺 _id
+    { _id: "mdm-nopass", alternateArt: true }, // 缺 konamiID
+    { _id: "mdm-off", konamiID: 4, alternateArt: false }, // 非 alternateArt，整体不算
+  ];
+
+  const { mdmArtVariants, report } = mergeCards(input);
+
+  // 键是卡号（不是密码）：密码 "20000002" = 卡 20000002 主图 id
+  assert.deepEqual(mdmArtVariants, { "20000002": ["aaa-first", "zzz-second"] });
+  assert.equal(report.sourceCounts.masterDuelMeta, 8);
+  assert.deepEqual(report.mdmArt, { added: 2, cards: 1, duplicates: 1, unknownCards: 1, invalid: 3 });
+});
+
+test("MDM 整包缺省按无补充异画处理；不是数组时报错", () => {
+  const { mdmArtVariants, report } = mergeCards(fixture());
+  assert.deepEqual(mdmArtVariants, {});
+  assert.deepEqual(report.mdmArt, { added: 0, cards: 0, duplicates: 0, unknownCards: 0, invalid: 0 });
+  assert.equal(report.sourceCounts.masterDuelMeta, 0);
+
+  assert.throws(() => mergeCards({ ...fixture(), masterDuelMeta: { data: [] } }), /MasterDuelMeta cards 不是数组/);
 });

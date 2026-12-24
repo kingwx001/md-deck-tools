@@ -21,7 +21,7 @@ import {
   type GridErrorReason,
 } from "./grid.ts";
 import type { LayoutId, PixelRect, ZoneId } from "./layout.ts";
-import { loadMatchIndex, matchCell, type MatchIndex, type MatchResult } from "./match.ts";
+import { loadMatchIndex, matchCell, promoteClearWinner, type MatchIndex, type MatchResult } from "./match.ts";
 import { applySameCardVote } from "./vote.ts";
 import { cleanCell } from "./overlay.ts";
 import { fetchYoloBoxes, type YoloClientResult } from "./yolo-client.ts";
@@ -272,6 +272,9 @@ export async function recognizeDeck(options: RecognizeOptions): Promise<Recogniz
     options.onProgress?.(done, total);
     if (done < total) await yieldToMain();
   }
+  // 显著领先升级：镜碎等工艺卡面的真身常落在候选带且显著领先（match.ts 标定注释），先升级再投票——
+  // 升级出的确认档反过来给同卡投票当票源
+  for (const cell of cells) cell.result = promoteClearWinner(cell.result);
   // 卡组级后处理：候选格里出现本卡组其他格已确认的卡时直接确认（减少手选）
   applySameCardVote(cells);
 

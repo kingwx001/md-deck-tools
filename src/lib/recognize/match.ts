@@ -8,7 +8,7 @@
 // 1.5 万条目暴力扫（XOR + popcount，<1ms/卡）不需要 ANN；64 位哈希拆高低两个 32 位字进 Uint32Array。
 
 import { CATALOG_PATHS } from "../catalog/paths.ts";
-import { ARTWORK_CROPS, PHASH_ALGORITHM, cropRgba, type CardKind } from "../image/artwork.ts";
+import { ARTWORK_CROPS, MDM_ART_ID_PATTERN, PHASH_ALGORITHM, cropRgba, type CardKind } from "../image/artwork.ts";
 import { isPhash, phash } from "../image/phash.ts";
 
 /** 汉明距离 ≤ 该值判为确定命中 */
@@ -21,16 +21,24 @@ export const CONFIRMED_DISTANCE_MAX = 10;
 export const CANDIDATE_DISTANCE_MAX = 16;
 /** 候选档最多带出的条数 */
 export const CANDIDATE_LIMIT = 5;
+/** 显著领先升级的距离上限：候选格第一名 ≤ 该值且领先第二名 ≥ CONFIRMED_MARGIN_MIN 位时直接确认。
+ * 2026-12-24 镜碎(Royal Finish)标定：工艺纹理是低频眩光带 + 稀疏亮斑，pHash 中位数阈值对单调灰度
+ * 重映射不变（钳制/中值滤波零改善），局部亮斑修补也只救 2 位——重度仿真距离 14，只能落候选档。
+ * 网格扫描（176 卡 × 无覆盖/轻/中/重，704 行）：top1 ≤14 且 margin ≥3 升级 44 格全部正确、零误升级；
+ * margin 2 会出现 11–29 次误升级（近似卡对打平），margin 5 只剩 5 格——领先 3 位是唯一零误工作点。 */
+export const CONFIRMED_DISTANCE_SOFT_MAX = 14;
+/** 显著领先升级对第二名的最小领先位数 */
+export const CONFIRMED_MARGIN_MIN = 3;
 
 export type MatchCandidate = {
   cardId: number;
   distance: number;
-  /** 命中的变体卡图 image id（异画 / 出框）；主图条目为 null */
-  artId: number | null;
+  /** 命中的变体卡图 id：数字 = YGOPRODeck image id（异画 / 出框），字符串 = MDM 补充异画图 id；主图条目为 null */
+  artId: number | string | null;
 };
 
 export type MatchResult =
-  | { tier: "confirmed"; cardId: number; distance: number; artId: number | null }
+  | { tier: "confirmed"; cardId: number; distance: number; artId: number | string | null }
   | { tier: "candidates"; candidates: MatchCandidate[]; bestDistance: number }
   | { tier: "unrecognized"; bestDistance: number };
 
@@ -39,8 +47,8 @@ export type MatchIndex = {
   entryCount: number;
   /** 卡号，按分区后的条目顺序 */
   ids: number[];
-  /** 变体卡图 image id（异画 / 出框），主图条目为 null；与 ids 平行 */
-  arts: (number | null)[];
+  /** 变体卡图 id（数字 = YGOPRODeck image id，字符串 = MDM 补充异画图 id），主图条目为 null；与 ids 平行 */
+  arts: (number | string | null)[];
   words: Uint32Array;
   /** ids[0, standardEnd) 是标准卡条目，[standardEnd, entryCount) 是灵摆条目 */
   standardEnd: number;
@@ -77,7 +85,7 @@ export function compileIndex(value: unknown): MatchIndex {
   const entries = value.entries;
   if (!Array.isArray(entries)) throw new Error("phash 索引缺少 entries 数组");
   if (entries.length === 0) throw new Error("phash 索引没有任何条目");
-  const parsed: { id: number; art: number | null; kind: CardKind; hash: string }[] = [];
+  const parsed: { id: number; art: number | string | null; kind: CardKind; hash: string }[] = [];
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
     if (!isRecord(entry)) throw new Error(`entries[${i}] 不是对象`);
@@ -85,12 +93,12 @@ export function compileIndex(value: unknown): MatchIndex {
     if (typeof id !== "number" || !Number.isInteger(id) || id < 0) {
       throw new Error(`entries[${i}] 的 id 非法：${String(id)}`);
     }
-    let artId: number | null = null;
+    let artId: number | string | null = null;
     if (art !== undefined) {
-      if (typeof art !== "number" || !Number.isInteger(art) || art <= 0) {
-        throw new Error(`entries[${i}] 的变体 image id 非法：${String(art)}`);
-      }
-      artId = art;
+      // 数字 = YGOPRODeck image id（正整数）；字符串 = MDM 补充异画的 imgserv 图 id（URL 安全字符）
+      if (typeof art === "number" && Number.isInteger(art) && art > 0) artId = art;
+      else if (typeof art === "string" && MDM_ART_ID_PATTERN.test(art)) artId = art;
+      else throw new Error(`entries[${i}] 的变体图 id 非法：${String(art)}`);
     }
     if (kind !== "standard" && kind !== "pendulum") {
       throw new Error(`entries[${i}] 的 kind 非法：${String(kind)}`);
@@ -105,7 +113,7 @@ export function compileIndex(value: unknown): MatchIndex {
   const ordered = [...standard, ...pendulum];
   const words = new Uint32Array(ordered.length * 2);
   const ids: number[] = [];
-  const arts: (number | null)[] = [];
+  const arts: (number | string | null)[] = [];
   for (const [pos, entry] of ordered.entries()) {
     ids.push(entry.id);
     arts.push(entry.art);
@@ -186,6 +194,21 @@ function toResult(index: MatchIndex, scanResult: Scan): MatchResult {
 export function matchHash(index: MatchIndex, queryHash: string, range?: { start: number; end: number }): MatchResult {
   const query = wordsFromHex(queryHash);
   return toResult(index, scan(index, query, range?.start ?? 0, range?.end ?? index.entryCount));
+}
+
+/**
+ * 显著领先升级（纯函数）：候选格第一名距确认线只差一点且明显甩开第二名时，直接确认为第一名。
+ * 服务对象是镜碎等卡面工艺卡面——工艺纹理把真身卡推到 11–14 的候选带，但真身几乎总是显著领先
+ * （近似卡对在工艺噪声下只会打平，margin ≥3 的假 top1 在 704 行标定样本里一次都没出现）。
+ * 只有一个候选（没有第二名可比）不升级；确认档与未识别不动。
+ */
+export function promoteClearWinner(result: MatchResult): MatchResult {
+  if (result.tier !== "candidates") return result;
+  const [top, second] = result.candidates;
+  if (top === undefined || second === undefined) return result;
+  if (top.distance > CONFIRMED_DISTANCE_SOFT_MAX) return result;
+  if (second.distance - top.distance < CONFIRMED_MARGIN_MIN) return result;
+  return { tier: "confirmed", cardId: top.cardId, distance: top.distance, artId: top.artId };
 }
 
 function cropAndHash(

@@ -30,22 +30,35 @@ export const REFERENCE_IMAGE = { source: "ygoprodeck-cards_small", width: 268, h
 export type PhashIndexEntry = {
   /** 卡号 */
   id: number;
-  /** MD 异画 / 出框卡的变体卡图 image id（ygoprodeck card_images，与 MDM konamiID 一致）；
-   *  主图条目没有此字段；同一卡号可有多条变体条目 */
-  art?: number;
+  /** 变体卡图 id：数字 = YGOPRODeck 的 image id（MD 异画 / 出框，与 MDM konamiID 一致），
+   *  字符串 = MDM 补充异画条目的 _id（imgserv 图源）；主图条目没有此字段，同一卡号可有多条变体条目 */
+  art?: number | string;
   kind: CardKind;
   /** 16 位小写十六进制的 pHash */
   hash: string;
 };
+
+/** MDM 补充异画条目的 _id（用作 imgserv URL 的路径段）：只允许 URL 安全字符，防拼接出意外地址 */
+export const MDM_ART_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** public/data/phash-index.json */
 export type PhashIndex = {
   algorithm: string;
   reference: { source: string; width: number; height: number };
   crops: Record<CardKind, CropRect>;
-  /** 按（卡号, 变体）升序：主条目在前、变体按 image id 升序；取不到参考图的图不在其中 */
+  /** 按（卡号, 变体）升序：主条目在前、数字变体按 image id 升序、字符串变体按字典序在后；
+   *  取不到参考图的图不在其中 */
   entries: PhashIndexEntry[];
 };
+
+/** 变体 id 的确定性比较：主条目（无 art）最前，数字按数值升序，字符串按字典序，数字在字符串之前 */
+export function compareArtValues(a: number | string | undefined, b: number | string | undefined): number {
+  if (a === b) return 0;
+  if (a === undefined) return -1;
+  if (b === undefined) return 1;
+  if (typeof a !== typeof b) return typeof a === "number" ? -1 : 1;
+  return typeof a === "number" ? a - (b as number) : (a < (b as string) ? -1 : a > (b as string) ? 1 : 0);
+}
 
 /** YGOPRODeck 的类型串里带 "Pendulum" 的是灵摆卡 */
 export function cardKindOfType(type: string): CardKind {

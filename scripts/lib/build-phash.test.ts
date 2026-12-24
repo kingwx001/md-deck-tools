@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { CATALOG_PATHS } from "../../src/lib/catalog/paths.ts";
-import { cardImageFallbackUrl } from "../../src/lib/catalog/image-sources.ts";
+import { cardImageFallbackUrl, mdmArtHashUrl } from "../../src/lib/catalog/image-sources.ts";
 import { ARTWORK_CROPS, PHASH_ALGORITHM, REFERENCE_IMAGE, cardKindOfType, type PhashIndex } from "../../src/lib/image/artwork.ts";
 import { hammingDistance, isPhash } from "../../src/lib/image/phash.ts";
 import { DOWNLOAD_RETRIES, buildPhashIndex, checkPhashIndex, hashCardImage, type BuildPhashOptions } from "./build-phash.ts";
@@ -75,9 +75,13 @@ function renderCard(seed: number): Promise<Buffer> {
 const renderAll = async (cards: readonly CardRef[]) =>
   new Map(await Promise.all(cards.map(async (card, position) => [card.id, await renderCard(position)] as const)));
 
-/** 按卡号应答的 fetch 桩：路由给出应答的 HTTP 状态码（抛错相当于网络错误），没路由的返回卡图。
+/** 按图 id 应答的 fetch 桩：路由给出应答的 HTTP 状态码（抛错相当于网络错误），没路由的返回卡图。
+ *  YGOPRODeck 地址从 …/{id}.jpg 提数字 image id，imgserv 地址从 …/mdm/card/{artId}? 提字符串图 id。
  *  记录每个地址的请求次数与同时在途数的峰值 */
-function stubFetch(images: ReadonlyMap<number, Buffer>, routes: ReadonlyMap<number, (attempt: number) => number> = new Map()) {
+function stubFetch(
+  images: ReadonlyMap<number | string, Buffer>,
+  routes: ReadonlyMap<number | string, (attempt: number) => number> = new Map(),
+) {
   const requests = new Map<string, number>();
   let inFlight = 0;
   let maxInFlight = 0;
@@ -85,7 +89,8 @@ function stubFetch(images: ReadonlyMap<number, Buffer>, routes: ReadonlyMap<numb
     const url = String(input);
     const attempt = (requests.get(url) ?? 0) + 1;
     requests.set(url, attempt);
-    const id = Number(/(\d+)\.jpg$/.exec(url)?.[1]);
+    const mdmMatch = /\/mdm\/card\/([A-Za-z0-9_-]+)\?/.exec(url);
+    const id: number | string = mdmMatch?.[1] ?? Number(/(\d+)\.jpg$/.exec(url)?.[1]);
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
     try {
@@ -224,9 +229,10 @@ test("参考图 404 的卡跳过并在报告里列出，不重试；重跑时走
     const thirdResult = await build(workspace, refreshed.fetch, { refresh: true });
     assert.equal(refreshed.requests.size, 5);
     assert.equal(refreshed.requests.get(imageUrl(20000004)), DOWNLOAD_RETRIES + 1);
-    // 两条告警：变体表缺失（本用例没写 art-variants.json）+ 503 回退旧缓存
-    assert.equal(thirdResult.warnings.length, 2);
+    // 三条告警：两张变体表都缺失（本用例都没写）+ 503 回退旧缓存
+    assert.equal(thirdResult.warnings.length, 3);
     assert.ok(thirdResult.warnings.some((message) => /变体表 .*art-variants\.json 读不到/.test(message)), thirdResult.warnings.join("\n"));
+    assert.ok(thirdResult.warnings.some((message) => /补充异画表 .*mdm-art-variants\.json 读不到/.test(message)), thirdResult.warnings.join("\n"));
     const warning = thirdResult.warnings.find((message) => message.includes("改用 ")) ?? "";
     assert.ok(warning.startsWith(`抓取 ${imageUrl(20000004)} 失败（HTTP 503），改用 `), warning);
     assert.ok(warning.endsWith(` 的旧缓存 ${join(workspace.cacheDir, "cards_small", "20000004.jpg")}`), warning);
@@ -302,15 +308,71 @@ test("变体参考图：变体表里的每张变体加算一条带 art 的条目
       },
     );
 
-    // 变体表缺失：告警并按无变体继续，只算主图
+    // 两张变体表都缺失：各告警一次，按无变体继续，只算主图
     const noTableDir = join(workspace.dir, "cache-no-table");
     await mkdir(noTableDir, { recursive: true });
     const noTable = stubFetch(images, routes);
     const noTableResult = await build({ publicDir: workspace.publicDir, cacheDir: noTableDir }, noTable.fetch);
     assert.equal(noTableResult.index.entries.length, 5);
     assert.equal(noTableResult.index.entries.filter((entry) => entry.art !== undefined).length, 0);
-    assert.equal(noTableResult.warnings.length, 1);
-    assert.match(noTableResult.warnings[0] ?? "", /变体表 .*art-variants\.json 读不到/);
+    assert.equal(noTableResult.warnings.length, 2);
+    assert.ok(noTableResult.warnings.some((message) => /变体表 .*art-variants\.json 读不到/.test(message)), noTableResult.warnings.join("\n"));
+    assert.ok(noTableResult.warnings.some((message) => /补充异画表 .*mdm-art-variants\.json 读不到/.test(message)), noTableResult.warnings.join("\n"));
+  });
+});
+
+test("MDM 补充异画参考图：字符串变体走 imgserv 且缓存成 webp，（卡号, 变体）排序数字在前字符串字典序在后", async (context) => {
+  await withWorkspace(context, CARDS, async (workspace) => {
+    // 两张表都给：89631139 一张数字异画加两张 MDM 异画（故意乱序给出），20000004 一张取不到的 MDM 异画
+    await mkdir(workspace.cacheDir, { recursive: true });
+    await writeFile(join(workspace.cacheDir, "art-variants.json"), JSON.stringify({ "89631139": [89631141] }), "utf8");
+    await writeFile(
+      join(workspace.cacheDir, "mdm-art-variants.json"),
+      JSON.stringify({ "89631139": ["mdm-second", "mdm-first"], "20000004": ["mdm-gone"] }),
+      "utf8",
+    );
+    const images = new Map<number | string, Buffer>([
+      ...(await renderAll(CARDS)),
+      [89631141, await renderCard(99)],
+      ["mdm-first", await renderCard(101)],
+      ["mdm-second", await renderCard(102)],
+    ]);
+    const stub = stubFetch(images, new Map<number | string, (attempt: number) => number>([["mdm-gone", () => 404]]));
+    const { index, missing, stats, lines } = await build(workspace, stub.fetch);
+
+    // 主条目在前，同卡号先数字变体再字符串变体（字典序）；变体条目的 kind 沿用主卡
+    assert.deepEqual(
+      index.entries.map((entry) => [entry.id, entry.art ?? null]),
+      [
+        [41546, null],
+        [368382, null],
+        [20000004, null],
+        [71808988, null],
+        [89631139, null],
+        [89631139, 89631141],
+        [89631139, "mdm-first"],
+        [89631139, "mdm-second"],
+      ],
+    );
+    assert.equal(index.entries[7]?.kind, "standard");
+    assert.notEqual(index.entries[7]?.hash, index.entries[6]?.hash);
+    assert.deepEqual(checkPhashIndex(index, { count: 8, kindOf: kindOfCards(CARDS) }), []);
+
+    // 请求的是 imgserv 的哈希宽度地址；404 的变体只跳过自己，报告里带 卡号/图 id
+    assert.equal(stub.requests.get(mdmArtHashUrl("mdm-first")), 1);
+    assert.equal(stub.requests.get(mdmArtHashUrl("mdm-gone")), 1);
+    assert.deepEqual(missing, [
+      { id: 20000004, art: "mdm-gone", error: `抓取 ${mdmArtHashUrl("mdm-gone")} 失败（HTTP 404），且没有可用的缓存` },
+    ]);
+    assert.deepEqual(stats, { total: 9, hashed: 8, fromCache: 0, downloaded: 8, standard: 3, pendulum: 2, variants: 3 });
+    assert.ok(lines.includes("  没有参考图、已跳过的卡（1）：20000004/mdm-gone"), lines.join("\n"));
+    assert.ok(lines.includes(`  标准卡 3，灵摆卡 2，变体哈希 3 条，写到 ${indexPath(workspace.publicDir)}`), lines.join("\n"));
+
+    // MDM 图缓存成 webp，后缀跟图源走
+    assert.deepEqual(await readFile(join(workspace.cacheDir, "cards_small", "mdm-first.webp")), images.get("mdm-first"));
+    const meta = JSON.parse(await readFile(join(workspace.cacheDir, "cards_small", "mdm-first.webp.meta.json"), "utf8"));
+    assert.equal(meta.url, mdmArtHashUrl("mdm-first"));
+    assert.equal(meta.status, 200);
   });
 });
 
@@ -324,6 +386,14 @@ test("变体表内容非法时带路径报错", async (context) => {
     await assert.rejects(
       build(workspace, offline),
       /变体表 .*\/art-variants\.json 不是对象；先运行 pnpm data:build 重新生成$/,
+    );
+
+    // MDM 补充异画表同样处理：数字表换成合法空对象，让报错落在 MDM 表上
+    await writeFile(join(workspace.cacheDir, "art-variants.json"), JSON.stringify({}), "utf8");
+    await writeFile(join(workspace.cacheDir, "mdm-art-variants.json"), JSON.stringify(["not an object"]), "utf8");
+    await assert.rejects(
+      build(workspace, offline),
+      /MDM 补充异画表 .*\/mdm-art-variants\.json 不是对象；先运行 pnpm data:build 重新生成$/,
     );
   });
 });
@@ -492,6 +562,36 @@ test("自检能发现条目数、哈希格式、灵摆类别与卡号顺序的�
   assert.deepEqual(
     checkPhashIndex({ ...variants, entries: [{ id: 89631139, art: -1, kind: "standard", hash: "0000000000000000" }] }, { count: 1, kindOf }),
     ["89631139 的变体 image id -1 不是正整数"],
+  );
+  // 字符串变体（MDM 补充异画）：数字变体在前，字符串按字典序在后
+  const mdmVariants: PhashIndex = {
+    ...variants,
+    entries: [
+      { id: 41546, kind: "pendulum", hash: "3333333333333333" },
+      { id: 89631139, kind: "standard", hash: "0000000000000000" },
+      { id: 89631139, art: 89631140, kind: "standard", hash: "1111111111111111" },
+      { id: 89631139, art: "mdm-a", kind: "standard", hash: "2222222222222222" },
+      { id: 89631139, art: "mdm-b", kind: "standard", hash: "4444444444444444" },
+    ],
+  };
+  assert.deepEqual(checkPhashIndex(mdmVariants, { count: 5, kindOf }), []);
+  assert.deepEqual(
+    checkPhashIndex(
+      {
+        ...mdmVariants,
+        entries: [
+          { id: 89631139, art: "mdm-b", kind: "standard", hash: "2222222222222222" },
+          { id: 89631139, art: "mdm-a", kind: "standard", hash: "4444444444444444" },
+        ],
+      },
+      { count: 2, kindOf },
+    ),
+    ["条目没有按（卡号, 变体）升序：89631139/mdm-b 之后出现 89631139/mdm-a"],
+  );
+  // 非法字符串 art 值（含 URL 不安全字符）
+  assert.deepEqual(
+    checkPhashIndex({ ...variants, entries: [{ id: 89631139, art: "bad/id", kind: "standard", hash: "0000000000000000" }] }, { count: 1, kindOf }),
+    [`89631139 的 MDM 变体图 id "bad/id" 不是 URL 安全的 id`],
   );
 });
 

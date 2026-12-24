@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: 构建期生成带版本的卡片库
-系统应当（SHALL）在构建期合并 YGOPRODeck 与 yaml-yugi 的数据，生成带版本号的卡片库（`public/data/cards.json`）与清单（`public/data/manifest.json`）。每条记录必须包含卡号（password，作为主键）与英文名，并尽可能包含 Konami ID（cid）、日文名、简体中文名、卡片类型、是否属于额外卡组、是否在 Master Duel 卡池内及 MD 稀有度；数据源没有提供的字段允许为空。
+系统应当（SHALL）在构建期合并 YGOPRODeck、yaml-yugi 与 MasterDuelMeta 的数据，生成带版本号的卡片库（`public/data/cards.json`）与清单（`public/data/manifest.json`）。每条记录必须包含卡号（password，作为主键）与英文名，并尽可能包含 Konami ID（cid）、日文名、简体中文名、卡片类型、是否属于额外卡组、是否在 Master Duel 卡池内及 MD 稀有度；数据源没有提供的字段允许为空。MasterDuelMeta 只取其 `alternateArt` 条目：按卡号密码（konamiID）解出卡号后聚成 MD 补充异画表（卡号 → imgserv 图 `_id` 列表），写进缓存目录供 pHash 构建取用；已被 YGOPRODeck 变体覆盖的、解不出卡号的与字段非法的条目计入构建报告，不进表。
 
 #### Scenario: 生成卡片库与清单
 - **WHEN** 在数据源可访问（或本地已有缓存）时运行 `pnpm data:build`
@@ -29,8 +29,12 @@
 - **WHEN** 运行 `pnpm data:build`
 - **THEN** 生成 `public/data/banlist.json`，其中每条记录包含卡号与禁限等级（禁用 / 限 1 / 限 2），并带有 `source` 字段说明数据来源
 
+#### Scenario: MDM 补充异画表
+- **WHEN** 运行 `pnpm data:build` 且 MasterDuelMeta 数据可用
+- **THEN** 缓存目录生成 `mdm-art-variants.json`（卡号 → imgserv 图 id 列表，键按卡号、值按图 id 排序），构建报告列出补充异画张数、与 YGOPRODeck 变体重叠 / 不在卡池 / 字段非法的条数；MasterDuelMeta 缺失时按无补充异画继续
+
 ### Requirement: 构建期生成 pHash 参考索引
-系统应当（SHALL）在构建期为卡片库中每张能取得参考图的卡片生成 64-bit pHash 参考索引（`public/data/phash-index.json`）。哈希必须基于卡面插图区域计算，标准卡与灵摆卡各用一套裁剪比例。索引必须记录算法标识与裁剪比例；每条目包含卡号、卡片类别（标准 / 灵摆）与 16 位十六进制哈希。带异画 / 出框变体的卡（YGOPRODeck 提供多张卡图的 MD 卡）应当（SHALL）为每张变体卡图额外生成带变体卡图 image id（`art`）的条目，同一卡的主图条目在前、变体条目按 image id 升序，保证索引字节稳定。
+系统应当（SHALL）在构建期为卡片库中每张能取得参考图的卡片生成 64-bit pHash 参考索引（`public/data/phash-index.json`）。哈希必须基于卡面插图区域计算，标准卡与灵摆卡各用一套裁剪比例。索引必须记录算法标识与裁剪比例；每条目包含卡号、卡片类别（标准 / 灵摆）与 16 位十六进制哈希。带变体卡图的卡应当（SHALL）为每张变体卡图额外生成带变体图 id（`art`）的条目：数字 = YGOPRODeck 卡图 image id（MD 异画 / 出框），字符串 = MDM 补充异画的 imgserv 图 id（参考图也从 imgserv 取）；同一卡条目按「主图、数字变体升序、字符串变体字典序」排序，保证索引字节稳定。
 
 #### Scenario: 生成索引
 - **WHEN** 运行 `pnpm data:phash`
@@ -38,7 +42,11 @@
 
 #### Scenario: 异画变体条目
 - **WHEN** 某张 MD 卡在 YGOPRODeck 数据里有多张卡图（异画 / 出框）
-- **THEN** 索引为每张变体卡图生成带 `art`（变体卡图 image id）的额外条目，主图条目在前、变体条目按 image id 升序
+- **THEN** 索引为每张变体卡图生成带 `art`（数字 image id）的额外条目，主图条目在前、数字变体按 image id 升序
+
+#### Scenario: MDM 补充异画条目
+- **WHEN** 某张 MD 卡在 MDM 补充异画表里有条目（如 MD 专属异画，YGOPRODeck 只有主图）
+- **THEN** 索引为每张补充异画生成带 `art`（字符串 imgserv 图 id）的额外条目，参考图从 imgserv 按 600 宽取；同卡条目按「主图、数字变体升序、字符串变体字典序」排列
 
 #### Scenario: 哈希可复现且对缩放与压缩稳定
 - **WHEN** 对同一张参考图重复计算，或先把参考图等比缩小一半再以 JPEG 质量 70 重新编码后计算
